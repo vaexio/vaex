@@ -19,6 +19,34 @@ logger = logging.getLogger("vaex.hdf5.writer")
 max_int32 = 2**31-1
 
 
+def validate_column_names(column_names):
+    """Validate that column names can be safely written to (and read back from) an
+    HDF5 file.
+
+    In the HDF5 layout each column is stored as a group/dataset whose *name* is the
+    column name (see ``require_group(name)`` below).  h5py uses ``/`` as the path
+    separator, so a column name containing a ``/`` (or an empty name) silently
+    creates a nested path instead of a single node.  The file is then written
+    without error but cannot be opened again, which is confusing to debug
+    (see vaex issue #1255 / #1254).
+
+    To fail early with an actionable message we validate the names *before* any
+    data is written.
+    """
+    invalid = []
+    for name in column_names:
+        if name == "":
+            invalid.append((name, "an empty column name is not supported"))
+        elif "/" in name:
+            invalid.append((name, "column names containing '/' are not supported because '/' is the HDF5 path separator"))
+    if invalid:
+        details = "; ".join("%r: %s" % (name, reason) for name, reason in invalid)
+        raise ValueError(
+            "Cannot export to HDF5 with invalid column name(s): %s. "
+            "Please rename the column(s) before exporting (e.g. df.rename(...))." % details
+        )
+
+
 class Writer:
     def __init__(self, path, group="/table", mode="w", byteorder="="):
         self.path = path
@@ -51,6 +79,9 @@ class Writer:
         if N == 0:
             raise ValueError("Cannot layout empty table")
         column_names = df.get_column_names()
+        # Fail early with an actionable error if any column name cannot be
+        # represented as an HDF5 node name (see #1255 / #1254).
+        validate_column_names(column_names)
 
         logger.debug("layout columns(hdf5): %r" % column_names)
         progressbar = vaex.utils.progressbars(progress, title="layout(hdf5)")
