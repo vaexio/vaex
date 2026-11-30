@@ -3441,7 +3441,20 @@ class DataFrame(object):
         """
         import dask.array as da
         import uuid
+        # Give an actionable error instead of a cryptic
+        # ``AttributeError: 'ValueError' object has no attribute 'numpy'`` (GH#1970).
+        # This happens when the columns do not share a common dtype (e.g. mixing
+        # numeric and non-numeric/string columns), for which _dtype returns a
+        # ValueError instance rather than a dtype.
         dtype = self._dtype
+        if isinstance(dtype, Exception):
+            raise TypeError(
+                "to_dask_array only supports columns that share a single numeric "
+                "dtype; non-numeric (e.g. string) columns cannot be converted to a "
+                "dask array. Select only the numeric columns, e.g. "
+                "df[['col1', 'col2']].to_dask_array(). Original error: "
+                f"{dtype}"
+            )
         chunks = da.core.normalize_chunks(chunks, shape=self.shape, dtype=dtype.numpy)
         name = 'vaex-df-%s' % str(uuid.uuid1())
         def getitem(df, item):

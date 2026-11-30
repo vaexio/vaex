@@ -44,3 +44,16 @@ def test_dask_svd(df):
     values = da.linalg.svd(Xd)
     values = dask.compute(*values)
     values = [k.tolist() for k in values]
+
+
+def test_dask_array_non_numeric_raises_clear_error():
+    # GH#1970: mixing a numeric and a string column used to fail with a cryptic
+    # ``AttributeError: 'ValueError' object has no attribute 'numpy'``. It should
+    # now raise an actionable TypeError instead.
+    df = vaex.from_dict({'id': [1, 2, 1], 'letter': ['a', 'b', 'c']})
+    with pytest.raises(TypeError) as excinfo:
+        df.to_dask_array()
+    message = str(excinfo.value)
+    assert 'numeric' in message
+    # the cryptic AttributeError should not leak through
+    assert "has no attribute 'numpy'" not in message
