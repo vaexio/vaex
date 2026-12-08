@@ -30,7 +30,7 @@ If the installation failed, and the error said _vaex-core_ couldn't be installed
 Try running the following line and retry to install:
 
 ```
-export MACOSX_DEPLOYMENT_TARGET=`python -c "from distutils.util import get_platform;print(get_platform().split('-')[1], end='')"`
+export MACOSX_DEPLOYMENT_TARGET=`python -c "from sysconfig import get_platform;print(get_platform().split('-')[1], end='')"`
 ```
 
 #### Nothing Works?
