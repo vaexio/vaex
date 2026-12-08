@@ -91,6 +91,9 @@ function build_pcre {
     echo "Build pcre"
     echo $ARCHFLAGS
     build_simple pcre $PCRE_VERSION http://ftp.exim.org/pub/pcre/
+    if [ "$(uname -s)" = "Linux" ] && [ "$(id -u)" -eq 0 ] && command -v ldconfig >/dev/null 2>&1; then
+        ldconfig
+    fi
 }
 
 function install_precompiled() {
