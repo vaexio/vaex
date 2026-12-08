@@ -40,7 +40,7 @@ install_requires_core = [
     # pandas 2.3.3 is the newest <3 release: no cp315 wheel, and its sdist
     # segfaults on CPython 3.15 in the np_datetime C extension; pandas 3.1.0
     # is the first pandas release shipping cp315 wheels
-    "pandas>=1.0,<3;python_version<'3.15'",
+    "pandas>=1.0,<4;python_version<'3.15'",
     "pandas>=3.1,<4;python_version>='3.15'",
     "pyarrow>=5.0.0",
     # pyarrow 21.0.0 has a windows-only compute.fill_null bug -- https://github.com/apache/arrow/issues/47234
