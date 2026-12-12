@@ -45,9 +45,10 @@ runs:
         mkdir -p "$HOME/.cache/ccache" "$HOME/.cache/ccache-bin"
         if [ "${{ runner.os }}" = "Windows" ]; then
           if [ ! -x "$HOME/.cache/ccache-bin/ccache.exe" ]; then
-            curl -fsSL -o /tmp/ccache.zip "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip"
-            unzip -j -o /tmp/ccache.zip "ccache-4.14.4-windows-x86_64/ccache.exe" -d "$HOME/.cache/ccache-bin"
-            rm -f /tmp/ccache.zip
+            curl -fsSL -o ccache.zip "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip"
+            powershell -NoProfile -Command "Expand-Archive -Force ccache.zip ccache-tmp"
+            mv ccache-tmp/ccache-4.14.4-windows-x86_64/ccache.exe "$HOME/.cache/ccache-bin/ccache.exe"
+            rm -rf ccache.zip ccache-tmp
           fi
           echo "$(cygpath -w "$HOME/.cache/ccache-bin")" >> "$GITHUB_PATH"
           echo "CCACHE_DIR=$(cygpath -w "$HOME/.cache/ccache")" >> "$GITHUB_ENV"
