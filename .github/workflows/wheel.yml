@@ -40,6 +40,9 @@ jobs:
       - name: Build cibuildwheel matrix
         id: set-matrix
         env:
+          # On PRs, build one cp312 smoke wheel per target (7 targets: manylinux/musllinux x86_64+aarch64,
+          # macOS arm64+x86_64, win_amd64). Push to master, tags, nightly cron, and workflow_dispatch build all 49.
+          CIBW_BUILD: ${{ github.event_name == 'pull_request' && 'cp312-*' || '*' }}
           # skipping pypy for now, and free-threaded builds (the C extensions are not built/tested for no-GIL)
           CIBW_SKIP: >
             pp*
@@ -64,6 +67,10 @@ jobs:
     needs: build_wheels_matrix
     runs-on: ${{ matrix.os }}
     name: Build ${{ matrix.only }}
+    env:
+      # Use fast unoptimized flags on PRs except one optimized smoke wheel per OS.
+      # Push, scheduled, and release builds always keep full optimization.
+      VAEX_FAST_BUILD: ${{ github.event_name == 'pull_request' && !contains(fromJson('["cp312-manylinux_x86_64", "cp312-macosx_arm64", "cp312-win_amd64"]'), matrix.only) && '1' || '0' }}
 
     strategy:
       fail-fast: false
@@ -85,18 +92,42 @@ jobs:
         mkdir -p packages/vaex-core/bin
         cp bin/install_pcre.sh packages/vaex-core/bin/
 
+    - name: Setup ccache
+      uses: ./ci/actions/setup-ccache
+      with:
+        cache-key-prefix: wheel-ccache-v4-${{ matrix.only }}-fast${{ env.VAEX_FAST_BUILD }}
+
+    - name: Configure Docker ccache mount (Linux-only)
+      if: runner.os == 'Linux'
+      run: |
+        echo "CIBW_CONTAINER_ENGINE=docker; create_args: -v $HOME/.cache/ccache:/ccache -v $HOME/.cache/ccache-bin:/ccache-bin:ro" >> "$GITHUB_ENV"
+
+    - name: Cache PCRE (macOS-only)
+      if: runner.os == 'macOS'
+      id: pcre-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pcre-local
+        key: pcre-8.38-wheel-macos-${{ runner.arch }}
+
+    - name: Restore cached PCRE (macOS-only)
+      if: runner.os == 'macOS' && steps.pcre-cache.outputs.cache-hit == 'true'
+      run: |
+        sudo mkdir -p /usr/local/include /usr/local/lib
+        sudo cp -a "$HOME/.cache/pcre-local/." /usr/local/
+
     - uses: pypa/cibuildwheel@v4.3.4 # sync version with pip install cibuildwheel above
       with:
         only: ${{ matrix.only }}
         package-dir: packages/vaex-core/
         output-dir: packages/vaex-core/dist/
       env:
-        # Use fast unoptimized flags on PRs except one optimized smoke wheel per OS.
-        # Push, scheduled, and release builds always keep full optimization.
-        VAEX_FAST_BUILD: ${{ github.event_name == 'pull_request' && !contains(fromJson('["cp312-manylinux_x86_64", "cp312-macosx_arm64", "cp312-win_amd64"]'), matrix.only) && '1' || '0' }}
-        CIBW_BEFORE_BUILD_LINUX: bash ./bin/install_pcre.sh
-        CIBW_BEFORE_BUILD_MACOS: sudo -E bash bin/install_pcre.sh
-        #CIBW_BEFORE_BUILD_WINDOWS:
+        # Install build deps into the target env and use --no-isolation so numpy include paths
+        # stay deterministic and ccache gets direct hits across runs.
+        CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+        CIBW_BEFORE_BUILD_LINUX: "bash ./bin/install_pcre.sh && python -m pip install setuptools wheel 'numpy~=2.0'"
+        CIBW_BEFORE_BUILD_MACOS: "sudo -E bash bin/install_pcre.sh && python -m pip install setuptools wheel 'numpy~=2.0' && python -c \"import os, numpy; p = os.environ['VAEX_NUMPY_INCLUDE']; os.path.islink(p) and os.unlink(p); os.symlink(numpy.get_include(), p)\""
+        CIBW_BEFORE_BUILD_WINDOWS: "python -m pip install setuptools wheel \"numpy~=2.0\" && python -c \"import os, shutil, numpy; shutil.copytree(numpy.get_include(), os.environ['VAEX_NUMPY_INCLUDE'], dirs_exist_ok=True)\""
         CIBW_BUILD_VERBOSITY: 2
         CIBW_TEST_COMMAND: python -c "import vaex; print(vaex.from_arrays(x=[1,2]))"
         # the cp315 test env cannot resolve h5py/numexpr (no cp315/abi3 wheels yet), so skip the smoke run there; the 3.15 matrix leg runs the full suite
@@ -107,8 +138,28 @@ jobs:
         CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
         CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
         CIBW_ENVIRONMENT_PASS_LINUX: VAEX_FAST_BUILD
-        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="$HOME/.cargo/bin:$PATH"'
-        CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib"'
+        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/ccache-bin:$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_MAXSIZE="500M" CCACHE_COMPILERCHECK="content" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
+        CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_NUMPY_INCLUDE="/tmp/vaex-numpy-include"'
+        CIBW_ENVIRONMENT_WINDOWS: 'VAEX_NUMPY_INCLUDE="C:/vaex-numpy-include"'
+
+    - name: Save PCRE cache (macOS-only)
+      if: runner.os == 'macOS' && steps.pcre-cache.outputs.cache-hit != 'true'
+      run: |
+        if [ -f /usr/local/include/pcrecpp.h ]; then
+          mkdir -p "$HOME/.cache/pcre-local/include" "$HOME/.cache/pcre-local/lib"
+          cp -a /usr/local/include/pcre* "$HOME/.cache/pcre-local/include/"
+          cp -a /usr/local/lib/libpcre* "$HOME/.cache/pcre-local/lib/"
+        fi
+
+    - name: Show ccache stats and fix permissions
+      shell: bash
+      run: |
+        if [ "${{ runner.os }}" = "Linux" ]; then
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/ccache"
+          CCACHE_DIR="$HOME/.cache/ccache" "$HOME/.cache/ccache-bin/ccache" -s || true
+        else
+          ccache -s || true
+        fi
 
     - uses: actions/upload-artifact@v6
       with:
@@ -136,7 +187,7 @@ jobs:
     - name: Setup ccache
       uses: ./ci/actions/setup-ccache
       with:
-        cache-key-prefix: wheel-ccache-v3-sdist-fast${{ github.event_name == 'pull_request' && '1' || '0' }}
+        cache-key-prefix: wheel-ccache-v4-sdist-fast${{ github.event_name == 'pull_request' && '1' || '0' }}
 
     - name: Build sdist
       run: uvx --from build pyproject-build --sdist

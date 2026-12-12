@@ -110,12 +110,11 @@ jobs:
         curl -i http://localhost:9999/histogram/example/x
 
   notebooks:
-    name: notebooks / ${{ matrix.os }} / py${{ matrix.python-version }}
-    runs-on: ${{ matrix.os }}
+    name: notebooks / ubuntu-latest / py${{ matrix.python-version }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         # healpy (installed by the notebook script) has no cp315 wheels
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
 
@@ -127,7 +126,37 @@ jobs:
     - name: Setup Vaex
       uses: ./ci/actions/setup-vaex
       with:
-        os: ${{ matrix.os }}
+        os: ubuntu-latest
+        python-version: ${{ matrix.python-version }}
+
+    - name: Cache vaex datasets
+      uses: actions/cache@v4
+      with:
+        path: ~/.vaex/data
+        key: vaex-data-v1
+
+    - name: Test notebooks
+      run: ./ci/05-run-notebooks.sh
+
+  notebooks_macos:
+    name: notebooks / macos-latest / py${{ matrix.python-version }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # On PRs, run oldest and newest Python on macOS notebooks (Ubuntu covers all 6);
+        # push to master and nightly cron run all 6 on macOS too.
+        python-version: ${{ fromJson(github.event_name == 'pull_request' && '["3.9", "3.14"]' || '["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]') }}
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+
+    - name: Setup Vaex
+      uses: ./ci/actions/setup-vaex
+      with:
+        os: macos-latest
         python-version: ${{ matrix.python-version }}
 
     - name: Cache vaex datasets

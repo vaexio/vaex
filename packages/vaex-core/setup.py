@@ -87,6 +87,9 @@ class get_numpy_include(object):
         pass
 
     def __str__(self):
+        override = os.environ.get("VAEX_NUMPY_INCLUDE")
+        if override:
+            return override
         import numpy as np
 
         return np.get_include()
@@ -284,7 +287,8 @@ class ParallelBuildExt(build_ext):
                     setattr(compiler, attr, [f for f in flags if f.upper() != "/LTCG"])
 
         saved_methods = {}
-        if os.environ.get("VAEX_CCACHE", "").lower() in ("1", "true", "yes"):
+        # MSVC /GL (release builds) is not cacheable by ccache; skip wrapper overhead there.
+        if os.environ.get("VAEX_CCACHE", "").lower() in ("1", "true", "yes") and not (is_msvc and not fast_build):
             ccache_exe = shutil.which("ccache")
             if ccache_exe:
                 def _wrap_cmd(cmd):

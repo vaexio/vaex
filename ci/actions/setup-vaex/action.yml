@@ -19,8 +19,8 @@ runs:
     - name: Create Python ${{ inputs.python-version }} venv
       shell: bash
       run: |
-        # Prefer uv-managed CPython so macOS 3.9 does not fall back to slow Apple system Python 3.9.6
-        uv venv --seed --python-preference managed --python "${{ inputs.python-version }}" .venv
+        # Require uv-managed CPython so macOS 3.9 never falls back to slow Apple Xcode Python 3.9.6
+        uv venv --seed --python-preference only-managed --python "${{ inputs.python-version }}" .venv
         if [ "${{ runner.os }}" = "Windows" ]; then
           VENV_PATH=$(cygpath -w "$PWD/.venv")
           echo "VIRTUAL_ENV=$VENV_PATH" >> "$GITHUB_ENV"
