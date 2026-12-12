@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import glob
+import shutil
 import tempfile
 import os
 import pytest
@@ -19,35 +20,40 @@ h52 = os.path.join(path, 'data', 'small3.csv.hdf5')
 target_path = os.path.join(path, 'data', 'output')
 
 
-def test_open_convert_kwargs():
-    csv2 = os.path.join(path, 'data', 'smæll2.csv')
-    df = vaex.open(csv2, convert=True)
+def test_open_convert_kwargs(tmp_path):
+    local_csv2 = str(tmp_path / 'smæll2.csv')
+    shutil.copy(os.path.join(path, 'data', 'smæll2.csv'), local_csv2)
+    df = vaex.open(local_csv2, convert=True)
     assert df.x.dtype == 'integer'
-    mtime = os.path.getmtime(csv2 + ".hdf5")
+    mtime = os.path.getmtime(local_csv2 + ".hdf5")
     # calling it a second time should reuse the hdf5 file
-    df = vaex.open(csv2, convert=True)
-    assert mtime == os.path.getmtime(csv2 + ".hdf5")
+    df = vaex.open(local_csv2, convert=True)
+    assert mtime == os.path.getmtime(local_csv2 + ".hdf5")
 
     # different argument should result in new conversion
     import pyarrow.csv
     read_options = pyarrow.csv.ReadOptions(use_threads=False, encoding="utf8")
     parse_options = pyarrow.csv.ParseOptions()
-    df = vaex.open(csv2, convert=True, convert_options=pyarrow.csv.ConvertOptions(column_types={'x': 'float64'}), read_options=read_options, parse_options=parse_options)
-    assert mtime != os.path.getmtime(csv2 + ".hdf5")
+    df = vaex.open(local_csv2, convert=True, convert_options=pyarrow.csv.ConvertOptions(column_types={'x': 'float64'}), read_options=read_options, parse_options=parse_options)
+    assert mtime != os.path.getmtime(local_csv2 + ".hdf5")
     assert df.x.dtype == 'float64'
 
 
-def test_open_convert_non_hdf5():
-    csv2 = os.path.join(path, 'data', 'smæll2.csv')
-    df = vaex.open(csv2, convert='smæll2.parquet')
+def test_open_convert_non_hdf5(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    local_csv2 = str(tmp_path / 'smæll2.csv')
+    shutil.copy(os.path.join(path, 'data', 'smæll2.csv'), local_csv2)
+    df = vaex.open(local_csv2, convert='smæll2.parquet')
 
 
-def test_open_convert_multithreaded():
+def test_open_convert_multithreaded(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    local_csv2 = str(tmp_path / 'small2.csv')
+    shutil.copy(csv2, local_csv2)
     def do(i):
-        fn = os.path.join(path, 'data', 'smæll2.csv')
-        df = vaex.open(csv2, convert='smæll2.hdf5')
-        df = vaex.open(csv2, convert='smæll2.parquet')
-        df = vaex.open(csv2, convert='smæll2.arrow')
+        df = vaex.open(local_csv2, convert='smæll2.hdf5')
+        df = vaex.open(local_csv2, convert='smæll2.parquet')
+        df = vaex.open(local_csv2, convert='smæll2.arrow')
     for i in range(10):
         with ThreadPoolExecutor(4) as tpe:
             values = list(tpe.map(do, range(5)))
@@ -56,56 +62,64 @@ def test_open_convert_multithreaded():
             os.remove(os.path.join(f'smæll2.{ext}'))
 
 
-def test_open_convert_explicit_path():
+def test_open_convert_explicit_path(tmp_path):
     # explicit path, also a truthy
-    if not os.path.exists(target_path):
-        os.makedirs(target_path)
-    target = os.path.join(target_path, 'small2_via_chunks.hdf5')
-    vaex.open(csv2, convert=target, chunk_size=1)
+    local_csv2 = str(tmp_path / 'small2.csv')
+    shutil.copy(csv2, local_csv2)
+    out_dir = tmp_path / 'output'
+    out_dir.mkdir(exist_ok=True)
+    target = str(out_dir / 'small2_via_chunks.hdf5')
+    vaex.open(local_csv2, convert=target, chunk_size=1)
     assert os.path.exists(target)
-    _cleanup_generated_files()
 
 
-def test_open():
+def test_open(tmp_path):
     with pytest.raises(IOError):
         vaex.open('doesnotexist')
 
-    target = os.path.join(path, 'data', 'small2.csv.hdf5')
-    vaex.open(csv2, convert=True)
+    local_csv2 = str(tmp_path / 'small2.csv')
+    local_csv3 = str(tmp_path / 'small3.csv')
+    shutil.copy(os.path.join(path, 'data', 'small2.csv'), local_csv2)
+    shutil.copy(os.path.join(path, 'data', 'small3.csv'), local_csv3)
+    local_h51 = str(tmp_path / 'small2.csv.hdf5')
+    local_h52 = str(tmp_path / 'small3.csv.hdf5')
+    local_target_path = str(tmp_path / 'output')
+
+    target = local_h51
+    vaex.open(local_csv2, convert=True)
     assert os.path.exists(target)
-    _cleanup_generated_files()
+    _cleanup_generated_files(tmp_path)
 
     # convert and open several CSVs
-    target = os.path.join(path, 'data', 'small2.csv_and_1_more.hdf5')
-    vaex.open(os.path.join(path, 'data', 'small*.csv'), convert=True)
+    target = str(tmp_path / 'small2.csv_and_1_more.hdf5')
+    vaex.open(str(tmp_path / 'small*.csv'), convert=True)
     assert os.path.exists(target)
-    assert os.path.exists(h51)
-    assert os.path.exists(h52)
-    vaex.open(os.path.join(path, 'data', 'small?.csv.hdf5'))
-    _cleanup_generated_files()
+    assert os.path.exists(local_h51)
+    assert os.path.exists(local_h52)
+    vaex.open(str(tmp_path / 'small?.csv.hdf5'))
+    _cleanup_generated_files(tmp_path)
 
     # convert and open several "big" CSVs
-    vaex.open(os.path.join(path, 'data', 'small*.csv'), convert=True)
+    vaex.open(str(tmp_path / 'small*.csv'), convert=True)
     assert os.path.exists(target)
-    _cleanup_generated_files()
+    _cleanup_generated_files(tmp_path)
 
     # convert can also be a path
-    target = os.path.join(target_path, 'convert.hdf5')
-    if not os.path.exists(target_path):
-        os.makedirs(target_path)
-    vaex.open(os.path.join(path, 'data', 'small*.csv'), convert=target)
+    target = os.path.join(local_target_path, 'convert.hdf5')
+    os.makedirs(local_target_path, exist_ok=True)
+    vaex.open(str(tmp_path / 'small*.csv'), convert=target)
     assert os.path.exists(target)
-    assert os.path.exists(h51)
-    assert os.path.exists(h52)
-    vaex.open(os.path.join(path, 'data', 'small?.csv.hdf5'))
-    _cleanup_generated_files()
+    assert os.path.exists(local_h51)
+    assert os.path.exists(local_h52)
+    vaex.open(str(tmp_path / 'small?.csv.hdf5'))
+    _cleanup_generated_files(tmp_path)
 
-    target = os.path.join(target_path, 'custom.hdf5')
-    vaex.open(os.path.join(path, 'data', 'small*.csv'), convert=target)
-    assert os.path.exists(h51)
-    assert os.path.exists(h52)
+    target = os.path.join(local_target_path, 'custom.hdf5')
+    vaex.open(str(tmp_path / 'small*.csv'), convert=target)
+    assert os.path.exists(local_h51)
+    assert os.path.exists(local_h52)
     assert os.path.exists(target)
-    _cleanup_generated_files()
+    _cleanup_generated_files(tmp_path)
 
     # be nice to users when converting from unsupported format
     with tempfile.NamedTemporaryFile(suffix='.json') as in_f:
@@ -150,14 +164,12 @@ def test_open_export_hdf5_groups(tmpdir):
     assert df3_open.last_name.tolist() == ['Miller', 'Jordan']
 
 
-def _cleanup_generated_files():
-    for hdf5_file in glob.glob(os.path.join(path, 'data', '*.yaml')):
+def _cleanup_generated_files(directory):
+    for hdf5_file in glob.glob(os.path.join(directory, '*.yaml')):
         os.remove(hdf5_file)
-    for hdf5_file in glob.glob(os.path.join(path, 'data', 'output', '*.yaml')):
+    for hdf5_file in glob.glob(os.path.join(directory, 'output', '*.yaml')):
         os.remove(hdf5_file)
-    for hdf5_file in glob.glob(os.path.join(path, 'data', 's*.hdf5')):
+    for hdf5_file in glob.glob(os.path.join(directory, 's*.hdf5')):
         os.remove(hdf5_file)
-    for hdf5_file in glob.glob(os.path.join(path, 'data', 'output', '*.hdf5')):
-        os.remove(hdf5_file)
-    for hdf5_file in glob.glob(os.path.join(path, '..', 'smæll2*')):
+    for hdf5_file in glob.glob(os.path.join(directory, 'output', '*.hdf5')):
         os.remove(hdf5_file)

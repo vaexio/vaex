@@ -18,6 +18,21 @@ class Egg(object):
         self.df = spam.df
 
 
+@pytest.fixture(autouse=True)
+def cleanup_lazy_accessors():
+    yield
+    for cls, attrs in (
+        (vaex.dataframe.DataFrame, ("foo", "spam")),
+        (vaex.expression.Expression, ("foo",)),
+    ):
+        for attr in attrs:
+            if attr in cls.__dict__:
+                delattr(cls, attr)
+        if cls in vaex._lazy_accessors_map:
+            for key in ("spam", "spam.egg"):
+                vaex._lazy_accessors_map[cls].pop(key, None)
+
+
 def test_accessor_basic():
     vaex._add_lazy_accessor('foo', lambda: Foo)
     df = vaex.example()
@@ -32,6 +47,7 @@ def test_accessor_expression():
     assert isinstance(df.x.foo, Foo)
     assert df.x.foo is df.x.foo
     assert df.x.foo.df is df.x
+
 
 def test_accessor_nested():
     df = vaex.example()
