@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from setuptools import setup
+import shutil
 import sys
 import os
 from setuptools import Extension
@@ -121,11 +122,8 @@ dll_files = []
 fast_build = os.environ.get("VAEX_FAST_BUILD", "").lower() in ("1", "true", "yes")
 debug_build = os.environ.get("VAEX_BUILD_DEBUG", "").lower() in ("1", "true", "yes")
 if platform.system().lower() == "windows":
-    # /GL- disables MSVC whole-program optimization (LTCG), which otherwise
-    # adds ~3.5 minutes of single-threaded link time on these template-heavy extensions
-    extra_compile_args = ["/EHsc", "/GL-"]
-    if fast_build:
-        extra_compile_args.append("/O1")
+    # /GL is stripped from MSVC compile_options in ParallelBuildExt to avoid ~3.5m LTCG link stalls
+    extra_compile_args = ["/EHsc"]
     dll_files = ["pcre.dll", "pcrecpp.dll", "vcruntime140_1.dll"]
 else:
     # TODO: maybe enable these flags for non-wheel/conda builds? ["-mtune=native", "-march=native"]
@@ -282,11 +280,31 @@ class ParallelBuildExt(build_ext):
         if self.compiler.compiler_type == "msvc":
             if not self.compiler.initialized:
                 self.compiler.initialize()
-            # Match /GL- by removing /LTCG from linker flags if present
+            # Strip /GL (whole-program optimization) so linking avoids ~3.5m single-threaded LTCG
+            # and ccache can cache MSVC object files cleanly.
+            for attr in ("compile_options", "compile_options_debug"):
+                flags = getattr(self.compiler, attr, None)
+                if flags:
+                    new_flags = [f for f in flags if f.upper() != "/GL"]
+                    if fast_build:
+                        new_flags = ["/Od" if f.upper() == "/O2" else f for f in new_flags]
+                    setattr(self.compiler, attr, new_flags)
             for attr in ("ldflags_shared", "ldflags_shared_debug"):
                 flags = getattr(self.compiler, attr, None)
                 if flags:
                     setattr(self.compiler, attr, [f for f in flags if f.upper() != "/LTCG"])
+
+        if os.environ.get("VAEX_CCACHE", "").lower() in ("1", "true", "yes"):
+            ccache_exe = shutil.which("ccache")
+            if ccache_exe:
+                orig_spawn = self.compiler.spawn
+
+                def _ccache_spawn(cmd, *args, **kwargs):
+                    if ("-c" in cmd or "/c" in cmd) and os.path.basename(cmd[0]).lower() not in ("ccache", "ccache.exe"):
+                        cmd = [ccache_exe, *cmd]
+                    return orig_spawn(cmd, *args, **kwargs)
+
+                self.compiler.spawn = _ccache_spawn
 
         jobs = max(1, int(os.environ.get("VAEX_BUILD_JOBS") or os.cpu_count() or 1))
 

@@ -1,0 +1,95 @@
+name: "Setup Vaex CI environment"
+description: "Install uv, Python venv, ccache, system deps, and Vaex"
+inputs:
+  os:
+    required: true
+    description: "Runner OS matrix label"
+  python-version:
+    required: true
+    description: "Python version to install"
+runs:
+  using: "composite"
+  steps:
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        cache-dependency-glob: "**/setup.py"
+
+    - name: Create Python ${{ inputs.python-version }} venv
+      shell: bash
+      run: |
+        uv venv --seed --python "${{ inputs.python-version }}" .venv
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          VENV_PATH=$(cygpath -w "$PWD/.venv")
+          echo "VIRTUAL_ENV=$VENV_PATH" >> "$GITHUB_ENV"
+          echo "$VENV_PATH\\Scripts" >> "$GITHUB_PATH"
+        else
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+        fi
+
+    - name: Setup ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: pkg-${{ inputs.os }}-py${{ inputs.python-version }}
+        max-size: 500M
+
+    - name: Configure ccache environment
+      shell: bash
+      run: |
+        echo "VAEX_CCACHE=1" >> "$GITHUB_ENV"
+        echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"
+        echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro,pch_defines,time_macros" >> "$GITHUB_ENV"
+
+    - name: Cache PCRE (Linux-only)
+      if: inputs.os == 'ubuntu-latest'
+      id: pcre-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pcre-local
+        key: pcre-8.38-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Setup system dependencies (Linux-only)
+      if: inputs.os == 'ubuntu-latest'
+      shell: bash
+      run: |
+        if [ "${{ inputs.python-version }}" = "3.15" ]; then
+          sudo apt-get update
+          sudo apt-get install -y libhdf5-dev
+        fi
+        if [ "${{ steps.pcre-cache.outputs.cache-hit }}" = "true" ]; then
+          sudo cp -a "$HOME/.cache/pcre-local/." /usr/local/
+        else
+          sudo -E bash bin/install_pcre.sh
+          mkdir -p "$HOME/.cache/pcre-local/include" "$HOME/.cache/pcre-local/lib"
+          cp -a /usr/local/include/pcre* "$HOME/.cache/pcre-local/include/"
+          cp -a /usr/local/lib/libpcre* "$HOME/.cache/pcre-local/lib/"
+        fi
+        sudo ldconfig
+
+    - name: Setup system dependencies (Mac-only)
+      if: startswith(inputs.os, 'macos')
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: |
+        brew install pcre libomp
+        BREW_PREFIX=$(brew --prefix)
+        echo "CFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
+        echo "CXXFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
+        echo "LDFLAGS=-L${BREW_PREFIX}/lib -Wl,-rpath,${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
+        echo "ARCHFLAGS=-arch arm64" >> "$GITHUB_ENV"
+
+    - name: Copy dll (Windows-only)
+      if: inputs.os == 'windows-latest'
+      uses: ./ci/actions/windll
+
+    - name: Install vaex
+      shell: bash
+      env:
+        VAEX_FAST_BUILD: "1"
+      run: |
+        uv pip install setuptools wheel "numpy~=2.0"
+        uv pip install --no-build-isolation-package vaex-core ".[test]"

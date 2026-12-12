@@ -37,90 +37,11 @@ jobs:
       with:
         submodules: true
 
-    - name: Setup uv
-      uses: astral-sh/setup-uv@v5
+    - name: Setup Vaex
+      uses: ./ci/actions/setup-vaex
       with:
-        enable-cache: true
-        cache-dependency-glob: "**/setup.py"
-
-    - name: Create Python ${{ matrix.python-version }} venv
-      run: |
-        uv venv --seed --python "${{ matrix.python-version }}" .venv
-        if [ "${{ runner.os }}" = "Windows" ]; then
-          VENV_PATH=$(cygpath -w "$PWD/.venv")
-          echo "VIRTUAL_ENV=$VENV_PATH" >> "$GITHUB_ENV"
-          echo "$VENV_PATH\\Scripts" >> "$GITHUB_PATH"
-        else
-          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-        fi
-
-    - name: Setup ccache
-      if: matrix.os != 'windows-latest'
-      uses: hendrikmuhs/ccache-action@v1.2
-      with:
-        key: pkg-${{ matrix.os }}-py${{ matrix.python-version }}
-        max-size: 500M
-
-    - name: Configure ccache wrappers
-      if: matrix.os != 'windows-latest'
-      run: |
-        mkdir -p "$HOME/.ccache-bin"
-        CCACHE_BIN=$(command -v ccache)
-        for tool in cc c++ gcc g++ clang clang++; do
-          if command -v "$tool" >/dev/null 2>&1; then
-            ln -sf "$CCACHE_BIN" "$HOME/.ccache-bin/$tool"
-          fi
-        done
-        echo "$HOME/.ccache-bin" >> "$GITHUB_PATH"
-        echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"
-        echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro" >> "$GITHUB_ENV"
-
-    - name: Setup system dependencies (Linux-only)
-      if: matrix.os == 'ubuntu-latest'
-      run: |
-        sudo apt-get update
-        PKGS="graphviz"
-        if [ "${{ matrix.python-version }}" = "3.15" ]; then
-          PKGS="$PKGS libhdf5-dev"
-        fi
-        sudo apt-get install -y $PKGS
-        sudo -E bash bin/install_pcre.sh
-
-    - name: Setup system dependencies (Mac-only)
-      if: startswith(matrix.os, 'macos')
-      env:
-        HOMEBREW_NO_AUTO_UPDATE: "1"
-        HOMEBREW_NO_INSTALL_CLEANUP: "1"
-      run: |
-        brew install graphviz pcre libomp
-        BREW_PREFIX=$(brew --prefix)
-        echo "CFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
-        echo "CXXFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
-        echo "LDFLAGS=-L${BREW_PREFIX}/lib -Wl,-rpath,${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
-        echo "ARCHFLAGS=-arch arm64" >> "$GITHUB_ENV"
-
-    - name: Setup Graphviz (Windows-only)
-      if: matrix.os == 'windows-latest'
-      uses: ts-graphviz/setup-graphviz@v2
-
-    - name: Copy dll (Windows-only)
-      if: matrix.os == 'windows-latest'
-      uses: ./ci/actions/windll
-
-    - name: Cache vaex datasets
-      if: matrix.os != 'windows-latest' && matrix.python-version != '3.15' && !matrix.cache-results
-      uses: actions/cache@v4
-      with:
-        path: ~/.vaex/data
-        key: vaex-data-v1
-
-    - name: Install vaex
-      env:
-        VAEX_FAST_BUILD: "1"
-      run: |
-        uv pip install setuptools wheel "numpy~=2.0"
-        uv pip install --no-build-isolation-package vaex-core ".[test]"
+        os: ${{ matrix.os }}
+        python-version: ${{ matrix.python-version }}
 
     - run: uv pip freeze
 
@@ -138,26 +59,6 @@ jobs:
         uv pip install "dask[dataframe]"
         python -m vaex.ml.spec packages/vaex-ml/vaex/ml/spec_new.json
         diff packages/vaex-ml/vaex/ml/spec_new.json packages/vaex-ml/vaex/ml/spec.json
-
-    - name: Test notebooks
-      # healpy (installed by the notebook script) has no cp315 wheels
-      if: matrix.os != 'windows-latest' && matrix.python-version != '3.15' && !matrix.cache-results
-      run: ./ci/05-run-notebooks.sh
-
-    - name: Authenticate Google Cloud Platform
-      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os != 'windows-latest') && !matrix.cache-results }}
-      uses: google-github-actions/setup-gcloud@v0
-      with:
-        project_id: ${{ secrets.GCP_PROJECT_ID_VAEX }}
-        service_account_key: ${{ secrets.GCP_SA_KEY_VAEX }}
-        export_default_credentials: true
-
-    - name: Test vaex-contrib
-      # do not run in a PR from someone else, skip windows
-      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os != 'windows-latest') && !matrix.cache-results }}
-      env:
-        PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_VAEX }}
-      run: ./ci/06-run-contrib-tests.sh
 
     - name: Test command line
       if: ${{ !matrix.cache-results }}
@@ -184,3 +85,47 @@ jobs:
       run: |
         python -c "import vaex; df = vaex.open('ws://localhost:9999/example'); df.x.sum()"
         curl -i http://localhost:9999/histogram/example/x
+
+  notebooks:
+    name: notebooks / ${{ matrix.os }} / py${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # healpy (installed by the notebook script) has no cp315 wheels
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+
+    - name: Setup Vaex
+      uses: ./ci/actions/setup-vaex
+      with:
+        os: ${{ matrix.os }}
+        python-version: ${{ matrix.python-version }}
+
+    - name: Cache vaex datasets
+      uses: actions/cache@v4
+      with:
+        path: ~/.vaex/data
+        key: vaex-data-v1
+
+    - name: Test notebooks
+      run: ./ci/05-run-notebooks.sh
+
+    - name: Authenticate Google Cloud Platform
+      if: ${{ github.event.pull_request.head.repo.full_name == 'vaexio/vaex' }}
+      uses: google-github-actions/auth@v2
+      with:
+        credentials_json: ${{ secrets.GCP_SA_KEY_VAEX }}
+        create_credentials_file: true
+
+    - name: Test vaex-contrib
+      # do not run in a PR from someone else
+      if: ${{ github.event.pull_request.head.repo.full_name == 'vaexio/vaex' }}
+      env:
+        PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_VAEX }}
+      run: ./ci/06-run-contrib-tests.sh

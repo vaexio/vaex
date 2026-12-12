@@ -82,24 +82,12 @@ jobs:
         mkdir -p packages/vaex-core/bin
         cp bin/install_pcre.sh packages/vaex-core/bin/
 
-    - name: Setup ccache (macOS)
-      if: startswith(matrix.os, 'macos')
+    - name: Setup ccache (macOS & Windows)
+      if: startswith(matrix.os, 'macos') || startswith(matrix.os, 'windows')
       uses: hendrikmuhs/ccache-action@v1.2
       with:
         key: wheel-${{ matrix.only }}
         max-size: 500M
-
-    - name: Configure ccache wrappers (macOS)
-      if: startswith(matrix.os, 'macos')
-      run: |
-        mkdir -p "$HOME/.ccache-bin"
-        CCACHE_BIN=$(command -v ccache)
-        for tool in cc c++ clang clang++; do
-          if command -v "$tool" >/dev/null 2>&1; then
-            ln -sf "$CCACHE_BIN" "$HOME/.ccache-bin/$tool"
-          fi
-        done
-        echo "$HOME/.ccache-bin" >> "$GITHUB_PATH"
 
     - name: Cache ccache (musllinux)
       if: contains(matrix.only, 'musllinux')
@@ -134,8 +122,9 @@ jobs:
         CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair --ignore-in-wheel -w {dest_dir} {wheel}
         CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
         CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
-        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/usr/lib/ccache/bin:$HOME/.cargo/bin:$PATH" CCACHE_DIR="/ccache" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
-        CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
+        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
+        CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_CCACHE="1" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
+        CIBW_ENVIRONMENT_WINDOWS: 'VAEX_CCACHE="1" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro,pch_defines,time_macros"'
 
     - name: Fix ccache permissions (musllinux)
       if: contains(matrix.only, 'musllinux')
@@ -170,26 +159,17 @@ jobs:
         key: wheel-sdist
         max-size: 500M
 
-    - name: Configure ccache wrappers
-      run: |
-        mkdir -p "$HOME/.ccache-bin"
-        CCACHE_BIN=$(command -v ccache)
-        for tool in cc c++ gcc g++; do
-          if command -v "$tool" >/dev/null 2>&1; then
-            ln -sf "$CCACHE_BIN" "$HOME/.ccache-bin/$tool"
-          fi
-        done
-        echo "$HOME/.ccache-bin" >> "$GITHUB_PATH"
-        echo "CCACHE_BASEDIR=/" >> "$GITHUB_ENV"
-        echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"
-        echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro" >> "$GITHUB_ENV"
-
     - name: Build sdist
       run: uvx --from build pyproject-build --sdist
       working-directory: packages/vaex-core/
 
     # a file missing from MANIFEST.in only shows up when compiling from the sdist
     - name: Compile and import the sdist
+      env:
+        VAEX_CCACHE: "1"
+        CCACHE_BASEDIR: "/"
+        CCACHE_NOHASHDIR: "1"
+        CCACHE_SLOPPINESS: "include_file_mtime,include_file_ctime,file_macro"
       run: |
         sudo bash bin/install_pcre.sh
         uv pip install --system setuptools wheel "numpy~=2.0"
