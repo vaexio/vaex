@@ -18,6 +18,21 @@ packages = [
     "vaex",
 ]
 
+_test_requires = [
+    # tests
+    "pytest",
+    "pytest-asyncio",
+    "pytest-mpl",
+    "pytest-timeout",
+    "pytest-xdist",
+    # ipynb tests
+    "nbconvert",
+    "jupyterlab",
+    "plotly",
+    # https://github.com/vaexio/vaex/pull/2356#issuecomment-2320707228
+    "graphene-tornado @ https://github.com/ddelange/graphene-tornado/archive/refs/heads/2.6.1.unpin-werkzeug.zip",
+]
+
 setup(
     name="vaex-meta",
     version="0.1.0",
@@ -31,6 +46,7 @@ setup(
         for package in packages
     ],
     extras_require={
+        "test": _test_requires,
         "ci": [
             # readthedocs
             "sphinx",
@@ -42,17 +58,7 @@ setup(
             "nbsphinx",
             "jupyter_sphinx",
             "myst_parser",
-            # tests
-            "pytest",
-            "pytest-asyncio",
-            "pytest-mpl",
-            "pytest-timeout",
-            # ipynb tests
-            "nbconvert",
-            "jupyterlab",
-            "plotly",
-            # https://github.com/vaexio/vaex/pull/2356#issuecomment-2320707228
-            "graphene-tornado @ https://github.com/ddelange/graphene-tornado/archive/refs/heads/2.6.1.unpin-werkzeug.zip",
-        ]
+            *_test_requires,
+        ],
     },
 )

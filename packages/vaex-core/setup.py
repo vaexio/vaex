@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from setuptools import setup
 import sys
 import os
 from setuptools import Extension
+from setuptools.command.build_ext import build_ext
 import platform
 
 use_skbuild = len(os.environ.get("VAEX_BUILD_SKBUILD", "")) > 0
@@ -116,19 +118,25 @@ if USE_TSL:
     define_macros += [("VAEX_USE_TSL", None)]
 
 dll_files = []
+fast_build = os.environ.get("VAEX_FAST_BUILD", "").lower() in ("1", "true", "yes")
+debug_build = os.environ.get("VAEX_BUILD_DEBUG", "").lower() in ("1", "true", "yes")
 if platform.system().lower() == "windows":
-    extra_compile_args = ["/EHsc"]
+    # /GL- disables MSVC whole-program optimization (LTCG), which otherwise
+    # adds ~3.5 minutes of single-threaded link time on these template-heavy extensions
+    extra_compile_args = ["/EHsc", "/GL-"]
+    if fast_build:
+        extra_compile_args.append("/O1")
     dll_files = ["pcre.dll", "pcrecpp.dll", "vcruntime140_1.dll"]
 else:
     # TODO: maybe enable these flags for non-wheel/conda builds? ["-mtune=native", "-march=native"]
+    opt_flags = ["-O1"] if fast_build else ["-O3", "-funroll-loops"]
     extra_compile_args = [
         "-std=c++17",
-        "-O3",
-        "-funroll-loops",
+        *opt_flags,
         "-Werror=return-type",
         "-Wno-unused-parameter",
+        "-g" if debug_build else "-g0",
     ]
-    extra_compile_args.append("-g")
     extra_compile_args += extra_dev_options
     if os.environ.get("CI"):
         # this makes sure we catch error in using pybind11, see https://github.com/vaexio/vaex/issues/2439
@@ -182,8 +190,12 @@ extension_superutils = Extension(
     [
         os.path.relpath(os.path.join(dirname, "src/hash_string.cpp")),
         os.path.relpath(os.path.join(dirname, "src/hash_primitives_pot.cpp")),
+        os.path.relpath(os.path.join(dirname, "src/hash_primitives_pot_1.cpp")),
+        os.path.relpath(os.path.join(dirname, "src/hash_primitives_pot_2.cpp")),
+        os.path.relpath(os.path.join(dirname, "src/hash_primitives_pot_3.cpp")),
+        os.path.relpath(os.path.join(dirname, "src/hash_primitives_pot_4.cpp")),
         os.path.relpath(os.path.join(dirname, "src/hash_object.cpp")),
-        os.path.relpath(os.path.join(dirname, "src/hash_primitives_prime.cpp")),
+        # init_hash_primitives_prime is currently disabled in src/superutils.cpp
         os.path.relpath(os.path.join(dirname, "src/superutils.cpp")),
         os.path.relpath(os.path.join(dirname, "src/string_utils.cpp")),
     ]
@@ -220,6 +232,9 @@ extension_superagg = Extension(
         os.path.relpath(os.path.join(dirname, "src/agg_nunique.cpp")),
         os.path.relpath(os.path.join(dirname, "src/agg_sum.cpp")),
         os.path.relpath(os.path.join(dirname, "src/agg_first.cpp")),
+        os.path.relpath(os.path.join(dirname, "src/agg_first_2.cpp")),
+        os.path.relpath(os.path.join(dirname, "src/agg_first_3.cpp")),
+        os.path.relpath(os.path.join(dirname, "src/agg_first_4.cpp")),
         os.path.relpath(os.path.join(dirname, "src/agg_list.cpp")),
         os.path.relpath(os.path.join(dirname, "src/agg_count.cpp")),
         os.path.relpath(os.path.join(dirname, "src/agg.cpp")),
@@ -242,8 +257,126 @@ extension_superagg = Extension(
     define_macros=define_macros,
 )
 
+def _source_compile_priority(src):
+    name = os.path.basename(src)
+    if name.startswith(("hash_primitives_pot_", "agg_first")):
+        return 0
+    if name in ("strings.cpp", "binner_hash.cpp", "binner_ordinal.cpp", "binners.cpp"):
+        return 1
+    if name.startswith("agg_"):
+        return 2
+    return 3
+
+
+class ParallelBuildExt(build_ext):
+    """Compile all extension translation units in parallel across CPU cores."""
+
+    def build_extensions(self):
+        try:
+            from setuptools.modified import newer_group
+        except ImportError:
+            from distutils.dep_util import newer_group
+
+        self.check_extensions_list(self.extensions)
+
+        if self.compiler.compiler_type == "msvc":
+            if not self.compiler.initialized:
+                self.compiler.initialize()
+            # Match /GL- by removing /LTCG from linker flags if present
+            for attr in ("ldflags_shared", "ldflags_shared_debug"):
+                flags = getattr(self.compiler, attr, None)
+                if flags:
+                    setattr(self.compiler, attr, [f for f in flags if f.upper() != "/LTCG"])
+
+        jobs = max(1, int(os.environ.get("VAEX_BUILD_JOBS") or os.cpu_count() or 1))
+
+        compile_tasks = []
+        link_specs = []
+        for ext in self.extensions:
+            sources = self.swig_sources(list(ext.sources), ext)
+            ext_path = self.get_ext_fullpath(ext.name)
+            depends = sources + ext.depends
+            if not (self.force or newer_group(depends, ext_path, "newer")):
+                continue
+
+            # Resolve lazy include_dirs (e.g. get_numpy_include) on the main thread
+            include_dirs = [str(d) for d in (ext.include_dirs or [])]
+            macros = list(ext.define_macros or [])
+            for undef in ext.undef_macros or []:
+                macros.append((undef,))
+            # Per-extension temp dir avoids object path collisions (e.g. string_utils.cpp)
+            output_dir = os.path.join(self.build_temp, ext.name)
+            expected_objs = self.compiler.object_filenames(sources, strip_dir=0, output_dir=output_dir)
+            for obj in expected_objs:
+                os.makedirs(os.path.dirname(obj), exist_ok=True)
+            os.makedirs(os.path.dirname(ext_path), exist_ok=True)
+
+            objects = [None] * len(sources)
+            extra_args = list(ext.extra_compile_args or [])
+            for idx, src in enumerate(sources):
+                compile_tasks.append((
+                    _source_compile_priority(src),
+                    ext,
+                    idx,
+                    src,
+                    output_dir,
+                    macros,
+                    include_dirs,
+                    extra_args,
+                    ext.depends,
+                    objects,
+                ))
+            link_specs.append((ext, sources, ext_path, output_dir, objects))
+
+        if not link_specs:
+            return
+
+        compile_tasks.sort(key=lambda item: item[0])
+
+        def _compile_one(task):
+            _, _, idx, src, output_dir, macros, include_dirs, extra_args, depends, objects = task
+            compiled = self.compiler.compile(
+                [src],
+                output_dir=output_dir,
+                macros=macros,
+                include_dirs=include_dirs,
+                debug=self.debug,
+                extra_postargs=extra_args,
+                depends=depends,
+            )
+            objects[idx] = compiled[0]
+
+        with ThreadPoolExecutor(max_workers=min(jobs, len(compile_tasks))) as pool:
+            futures = [pool.submit(_compile_one, task) for task in compile_tasks]
+            for fut in futures:
+                fut.result()
+
+        def _link_one(spec):
+            ext, sources, ext_path, output_dir, objects = spec
+            extra_objects = list(ext.extra_objects or [])
+            language = ext.language or self.compiler.detect_language(sources)
+            self.compiler.link_shared_object(
+                objects + extra_objects,
+                ext_path,
+                libraries=self.get_libraries(ext),
+                library_dirs=ext.library_dirs,
+                runtime_library_dirs=ext.runtime_library_dirs,
+                extra_postargs=ext.extra_link_args or [],
+                export_symbols=self.get_export_symbols(ext),
+                debug=self.debug,
+                build_temp=output_dir,
+                target_lang=language,
+            )
+
+        with ThreadPoolExecutor(max_workers=min(jobs, len(link_specs))) as pool:
+            futures = [pool.submit(_link_one, spec) for spec in link_specs]
+            for fut in futures:
+                fut.result()
+
+
 setup(
     name=name + "-core",
+    cmdclass={} if use_skbuild else {"build_ext": ParallelBuildExt},
     version=version,
     description="Core of vaex",
     long_description="Core of vaex",

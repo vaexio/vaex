@@ -18,6 +18,7 @@ defaults:
 
 jobs:
   main:
+    name: ${{ matrix.os }} / py${{ matrix.python-version }}${{ matrix.cache-results && ' (cache)' || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -27,96 +28,124 @@ jobs:
         include:
         - os: ubuntu-latest
           python-version: "3.15" # ubuntu-only: h5py/numexpr have no cp315/abi3 wheels yet, so sdist builds need a fresh linux runner with build deps installed
+        - os: ubuntu-latest
+          python-version: "3.12"
+          cache-results: "1"
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
       with:
         submodules: true
 
-    - uses: actions/setup-python@v5
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v5
       with:
-        python-version: ${{ matrix.python-version }}
+        enable-cache: true
+        cache-dependency-glob: "**/setup.py"
 
-    - run: python -m pip install --upgrade pip setuptools wheel uv
+    - name: Create Python ${{ matrix.python-version }} venv
+      run: |
+        uv venv --seed --python "${{ matrix.python-version }}" .venv
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          VENV_PATH=$(cygpath -w "$PWD/.venv")
+          echo "VIRTUAL_ENV=$VENV_PATH" >> "$GITHUB_ENV"
+          echo "$VENV_PATH\\Scripts" >> "$GITHUB_PATH"
+        else
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+        fi
 
-    # - uses: actions/checkout@v2
-    #   if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-latest') }}
-    #   with:
-    #     repository: vaexio/vaex-enterprise
-    #     token: ${{ secrets.PAT_PULL_ENTERPRISE }}
-    #     path: vaex-enterprise
-
-    - name: Setup Graphviz
-      uses: ts-graphviz/setup-graphviz@v2
-
-    - name: Setup PCRE (Nix-only)
+    - name: Setup ccache
       if: matrix.os != 'windows-latest'
-      run: sudo -E bash bin/install_pcre.sh
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: pkg-${{ matrix.os }}-py${{ matrix.python-version }}
+        max-size: 500M
 
-    - name: Install OpenMP runtime (Mac-only)
+    - name: Configure ccache wrappers
+      if: matrix.os != 'windows-latest'
+      run: |
+        mkdir -p "$HOME/.ccache-bin"
+        CCACHE_BIN=$(command -v ccache)
+        for tool in cc c++ gcc g++ clang clang++; do
+          if command -v "$tool" >/dev/null 2>&1; then
+            ln -sf "$CCACHE_BIN" "$HOME/.ccache-bin/$tool"
+          fi
+        done
+        echo "$HOME/.ccache-bin" >> "$GITHUB_PATH"
+        echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"
+        echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro" >> "$GITHUB_ENV"
+
+    - name: Setup system dependencies (Linux-only)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        sudo apt-get update
+        PKGS="graphviz"
+        if [ "${{ matrix.python-version }}" = "3.15" ]; then
+          PKGS="$PKGS libhdf5-dev"
+        fi
+        sudo apt-get install -y $PKGS
+        sudo -E bash bin/install_pcre.sh
+
+    - name: Setup system dependencies (Mac-only)
       if: startswith(matrix.os, 'macos')
-      run: brew install libomp
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: |
+        brew install graphviz pcre libomp
+        BREW_PREFIX=$(brew --prefix)
+        echo "CFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
+        echo "CXXFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
+        echo "LDFLAGS=-L${BREW_PREFIX}/lib -Wl,-rpath,${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
+        echo "ARCHFLAGS=-arch arm64" >> "$GITHUB_ENV"
+
+    - name: Setup Graphviz (Windows-only)
+      if: matrix.os == 'windows-latest'
+      uses: ts-graphviz/setup-graphviz@v2
 
     - name: Copy dll (Windows-only)
       if: matrix.os == 'windows-latest'
       uses: ./ci/actions/windll
 
-    - name: Install HDF5 dev headers (3.15-only) # needed to build h5py from sdist until it ships cp315 wheels
-      if: matrix.python-version == '3.15'
-      run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+    - name: Cache vaex datasets
+      if: matrix.os != 'windows-latest' && matrix.python-version != '3.15' && !matrix.cache-results
+      uses: actions/cache@v4
+      with:
+        path: ~/.vaex/data
+        key: vaex-data-v1
 
     - name: Install vaex
-      run: uv pip install -v --system .[ci]
+      env:
+        VAEX_FAST_BUILD: "1"
+      run: |
+        uv pip install setuptools wheel "numpy~=2.0"
+        uv pip install --no-build-isolation-package vaex-core ".[test]"
 
     - run: uv pip freeze
 
-#    - name: Install vaex-enterprise
-#      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-latest') }}
-#      run: |
-#        cd vaex-enterprise
-#        micromamba install -c conda-forge distributed
-#        pip install ray
-#        pip install -e .
-
-    # - name: Lint with flake8
-    #   run: |
-    #     echo "soon"
-    #     # pip install flake8
-    #     # stop the build if there are Python syntax errors or undefined names
-    #     # flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-    #     # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-    #     # flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-
     - name: Test with pytest
+      env:
+        VAEX_CACHE_RESULTS: ${{ matrix.cache-results || '' }}
       run: |
         ./ci/04-run-test-suite.sh
-
-    - name: Test with pytest (with cache on)
-      if: matrix.python-version == '3.12' && matrix.os == 'ubuntu-latest'
-      run: |
-        VAEX_CACHE_RESULTS=1 ./ci/04-run-test-suite.sh
 
     - name: Check ml spec
       # catboost is not installed on 3.15 (no cp315 wheel), so the registry
       # there legitimately lacks the catboost models and the spec diff fails
-      if: matrix.python-version != '3.15'
+      if: matrix.python-version != '3.15' && !matrix.cache-results
       run: |
-        pip install dask[dataframe]
+        uv pip install "dask[dataframe]"
         python -m vaex.ml.spec packages/vaex-ml/vaex/ml/spec_new.json
         diff packages/vaex-ml/vaex/ml/spec_new.json packages/vaex-ml/vaex/ml/spec.json
 
-#    - name: Test with pytest (vaex-enterprise)
-#      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-latest') }}
-#      run: |
-#        py.test vaex-enterprise/tests --timeout=1000
-
     - name: Test notebooks
       # healpy (installed by the notebook script) has no cp315 wheels
-      if: matrix.os != 'windows-latest' && matrix.python-version != '3.15'
+      if: matrix.os != 'windows-latest' && matrix.python-version != '3.15' && !matrix.cache-results
       run: ./ci/05-run-notebooks.sh
 
     - name: Authenticate Google Cloud Platform
-      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && !((matrix.os == 'windows-latest'))  }}
+      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os != 'windows-latest') && !matrix.cache-results }}
       uses: google-github-actions/setup-gcloud@v0
       with:
         project_id: ${{ secrets.GCP_PROJECT_ID_VAEX }}
@@ -125,12 +154,13 @@ jobs:
 
     - name: Test vaex-contrib
       # do not run in a PR from someone else, skip windows
-      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os != 'windows-latest')  }}
+      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os != 'windows-latest') && !matrix.cache-results }}
       env:
         PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_VAEX }}
       run: ./ci/06-run-contrib-tests.sh
 
     - name: Test command line
+      if: ${{ !matrix.cache-results }}
       run: |
         vaex convert ~/.vaex/data/helmi-dezeeuw-2000-FeH-v2-10percent.hdf5 test.parquet
         VAEX_PROGRESS_TYPE=rich vaex convert ~/.vaex/data/helmi-dezeeuw-2000-FeH-v2-10percent.hdf5 test.parquet
@@ -138,19 +168,19 @@ jobs:
         vaex settings md
 
     - name: Test server
-      if: matrix.os != 'windows-latest'
+      if: matrix.os != 'windows-latest' && !matrix.cache-results
       run: |
         vaex server --add-example --port 9999 &
 
     - name: Wait for Vaex server
-      if: matrix.os != 'windows-latest'
+      if: matrix.os != 'windows-latest' && !matrix.cache-results
       uses: ifaxity/wait-on-action@v1
       with:
         resource: http-get://localhost:9999/hello
         timeout: 5000
 
     - name: Use the Vaex server
-      if: matrix.os != 'windows-latest'
+      if: matrix.os != 'windows-latest' && !matrix.cache-results
       run: |
         python -c "import vaex; df = vaex.open('ws://localhost:9999/example'); df.x.sum()"
         curl -i http://localhost:9999/histogram/example/x
