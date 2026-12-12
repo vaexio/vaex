@@ -5945,7 +5945,8 @@ class DataFrameLocal(DataFrame):
                 values = found_values
             else:
                 values = expression.dtype.create_array(values)
-            fp = f'hash-map-unique-{expression.fingerprint()}'
+            # Changing the label order changes the ordinal codes for the same column.
+            fp = f'hash-map-unique-{vaex.cache.fingerprint(expression.fingerprint(), values)}'
             hash_map_unique_name = fp.replace('-', '_')
             hash_map_unique = vaex.hash.HashMapUnique.from_keys(values, fingerprint=fp)
             if lazy:

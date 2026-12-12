@@ -262,7 +262,7 @@ class HashMapUnique:
         # arrow sorts with null last
         null_index = -1 if not self.has_null else len(keys)-1
         keys = pa.compute.take(keys, indices)
-        fingerprint = self._internal.fingerprint + "-sorted"
+        fingerprint = self._internal.fingerprint + "-sorted-" + vaex.cache.fingerprint(indices)
         if self.dtype_item.is_string:
             # TODO: supported 32 bit in hashmap
             keys = keys.cast(pa.large_string())
