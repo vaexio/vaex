@@ -49,6 +49,7 @@ jobs:
     - name: Setup uv
       uses: astral-sh/setup-uv@v5
       with:
+        version: "0.13.15"
         enable-cache: true
 
     - name: Install build dependencies

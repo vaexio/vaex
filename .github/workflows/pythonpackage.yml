@@ -147,8 +147,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # On PRs, run the newest Python on macOS notebooks (Ubuntu covers all 4) so PR macOS jobs stay
-        # within ~1 wave of GitHub's 5-runner cap; push to master and nightly cron run all 4 on macOS too.
+        # On PRs, run the newest Python on macOS notebooks (Ubuntu covers all 4) to reduce macOS runner queuing
+        # across pythonpackage and wheel workflows; push to master and nightly cron run all 4 on macOS too.
         python-version: ${{ fromJson(github.event_name == 'pull_request' && '["3.14"]' || '["3.11", "3.12", "3.13", "3.14"]') }}
 
     steps:

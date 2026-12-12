@@ -41,7 +41,7 @@ jobs:
         id: set-matrix
         env:
           # On PRs, build one cp312 smoke wheel per target (7 targets: manylinux/musllinux x86_64+aarch64,
-          # macOS arm64+x86_64, win_amd64). Push to master, tags, nightly cron, and workflow_dispatch build all 49.
+          # macOS arm64+x86_64, win_amd64). Push to master, tags, nightly cron, and workflow_dispatch build all 35.
           CIBW_BUILD: ${{ github.event_name == 'pull_request' && 'cp312-*' || '*' }}
           # skipping pypy for now, and free-threaded builds (the C extensions are not built/tested for no-GIL)
           CIBW_SKIP: >
@@ -93,6 +93,7 @@ jobs:
         cp bin/install_pcre.sh packages/vaex-core/bin/
 
     - name: Setup ccache
+      if: ${{ !startswith(matrix.os, 'windows') || env.VAEX_FAST_BUILD == '1' }}
       uses: ./ci/actions/setup-ccache
       with:
         cache-key-prefix: wheel-ccache-v4-${{ matrix.only }}-fast${{ env.VAEX_FAST_BUILD }}
@@ -138,7 +139,7 @@ jobs:
         CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
         CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
         CIBW_ENVIRONMENT_PASS_LINUX: VAEX_FAST_BUILD
-        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/ccache-bin:$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_MAXSIZE="500M" CCACHE_COMPILERCHECK="content" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
+        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/ccache-bin:$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_MAXSIZE="200M" CCACHE_COMPILERCHECK="content" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
         CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_NUMPY_INCLUDE="/tmp/vaex-numpy-include"'
         CIBW_ENVIRONMENT_WINDOWS: 'VAEX_NUMPY_INCLUDE="C:/vaex-numpy-include"'
 
@@ -152,6 +153,7 @@ jobs:
         fi
 
     - name: Show ccache stats and fix permissions
+      if: ${{ !startswith(matrix.os, 'windows') || env.VAEX_FAST_BUILD == '1' }}
       shell: bash
       run: |
         if [ "${{ runner.os }}" = "Linux" ]; then
@@ -182,6 +184,7 @@ jobs:
     - name: Setup uv
       uses: astral-sh/setup-uv@v5
       with:
+        version: "0.13.15"
         enable-cache: true
 
     - name: Setup ccache

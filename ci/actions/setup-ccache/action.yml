@@ -47,7 +47,7 @@ runs:
           echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
         fi
         echo "VAEX_CCACHE=1" >> "$GITHUB_ENV"
-        echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=200M" >> "$GITHUB_ENV"
         echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
         echo "CCACHE_BASEDIR=/" >> "$GITHUB_ENV"
         echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"

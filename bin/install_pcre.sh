@@ -99,8 +99,8 @@ function build_pcre {
 
 function has_pcre_dev() {
     # Skip expensive package manager calls (e.g. dnf metadata refresh on manylinux)
-    # when pcre C++ headers are already installed.
-    for inc in /usr/include/pcrecpp.h /usr/local/include/pcrecpp.h /opt/homebrew/include/pcrecpp.h; do
+    # when pcre C++ headers are already installed in a standard or configured prefix.
+    for inc in /usr/include/pcrecpp.h "${BUILD_PREFIX}/include/pcrecpp.h"; do
         if [ -f "$inc" ]; then
             return 0
         fi

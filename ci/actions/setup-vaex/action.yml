@@ -13,6 +13,7 @@ runs:
     - name: Setup uv
       uses: astral-sh/setup-uv@v5
       with:
+        version: "0.13.15"
         enable-cache: true
         cache-dependency-glob: "setup.py"
 
@@ -51,13 +52,15 @@ runs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev
         fi
-        if [ "${{ steps.pcre-cache.outputs.cache-hit }}" = "true" ]; then
+        if [ "${{ steps.pcre-cache.outputs.cache-hit }}" = "true" ] && [ -d "$HOME/.cache/pcre-local/include" ]; then
           sudo cp -a "$HOME/.cache/pcre-local/." /usr/local/
         else
           sudo -E bash bin/install_pcre.sh
-          mkdir -p "$HOME/.cache/pcre-local/include" "$HOME/.cache/pcre-local/lib"
-          cp -a /usr/local/include/pcre* "$HOME/.cache/pcre-local/include/"
-          cp -a /usr/local/lib/libpcre* "$HOME/.cache/pcre-local/lib/"
+          if [ -f /usr/local/include/pcrecpp.h ]; then
+            mkdir -p "$HOME/.cache/pcre-local/include" "$HOME/.cache/pcre-local/lib"
+            cp -a /usr/local/include/pcre* "$HOME/.cache/pcre-local/include/"
+            cp -a /usr/local/lib/libpcre* "$HOME/.cache/pcre-local/lib/"
+          fi
         fi
         sudo ldconfig
 

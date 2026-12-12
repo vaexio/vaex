@@ -11,8 +11,8 @@ else
 fi
 cd docs/source
 
-# Ensure ~/.ipython exists before parallel nbconvert processes start
-python -c "import IPython.paths as p; p.get_ipython_dir()"
+# Ensure ~/.ipython exists and prefetch shared datasets before parallel nbconvert processes start
+python -c "import IPython.paths as p, vaex; p.get_ipython_dir(); vaex.example()"
 
 # Each notebook runs in its own kernel and writes its own HTML output; xargs fails if any fails.
 printf '%s\n' tutorial.ipynb guides/{dask,graphql,io,ml_iris,ml_titanic}.ipynb |

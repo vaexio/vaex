@@ -3,8 +3,10 @@
 requires = [
     "setuptools",
     "wheel",
-    # python 3.9 supported in numpy v2.0
-    # python 3.13 supported as of numpy v2.1
+    "scikit-build",
+    "cmake",
+    "ninja",
+    # python 3.11+ supported in numpy v2.0; python 3.13+ supported as of numpy v2.1
     # ref https://github.com/scipy/oldest-supported-numpy/pull/86
     "numpy~=2.0",
 ]
