@@ -18,6 +18,9 @@ def _gcsfs_options(options):
     anon = (options.pop('anon', None) in [True, 'true', 'True', '1']) or (options.pop('anonymous', None) in [True, 'true', 'True', '1'])
     if anon:
         options['token'] = 'anon'
+    # fsspec>=2026.9 AdaptiveReadaheadCache (BackgroundPrefetcher) can deadlock
+    # inside fsspec_asyn.sync() when h5py reads through pyarrow.fs.FSSpecHandler
+    options.setdefault('cache_type', 'readahead')
     return options
 
 
