@@ -123,9 +123,10 @@ jobs:
         package-dir: packages/vaex-core/
         output-dir: packages/vaex-core/dist/
       env:
-        # Install build deps into the target env and use --no-isolation so numpy include paths
-        # stay deterministic and ccache gets direct hits across runs.
-        CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+        # Install setuptools build deps into the target env and use --no-isolation --skip-dependency-check
+        # so numpy include paths stay deterministic for ccache without installing optional skbuild/cmake/ninja
+        # requirements (unused unless VAEX_BUILD_SKBUILD=1 and unavailable as musllinux wheels).
+        CIBW_BUILD_FRONTEND: "build; args: --no-isolation --skip-dependency-check"
         CIBW_BEFORE_BUILD_LINUX: "bash ./bin/install_pcre.sh && python -m pip install setuptools wheel 'numpy~=2.0'"
         CIBW_BEFORE_BUILD_MACOS: "sudo -E bash bin/install_pcre.sh && python -m pip install setuptools wheel 'numpy~=2.0' && python -c \"import os, numpy; p = os.environ['VAEX_NUMPY_INCLUDE']; os.path.islink(p) and os.unlink(p); os.symlink(numpy.get_include(), p)\""
         CIBW_BEFORE_BUILD_WINDOWS: "python -m pip install setuptools wheel \"numpy~=2.0\" && python -c \"import os, shutil, numpy; shutil.copytree(numpy.get_include(), os.environ['VAEX_NUMPY_INCLUDE'], dirs_exist_ok=True)\""
