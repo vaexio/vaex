@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         # Explicit axis so the Ubuntu 3.12 cache=1 include adds a separate job instead of overwriting cache=0.
         cache-results: ["0"]
         include:
@@ -119,7 +119,7 @@ jobs:
       fail-fast: false
       matrix:
         # healpy (installed by the notebook script) has no cp315 wheels
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
     - uses: actions/checkout@v4
@@ -147,9 +147,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # On PRs, run oldest and newest Python on macOS notebooks (Ubuntu covers all 6);
-        # push to master and nightly cron run all 6 on macOS too.
-        python-version: ${{ fromJson(github.event_name == 'pull_request' && '["3.9", "3.14"]' || '["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]') }}
+        # On PRs, run the newest Python on macOS notebooks (Ubuntu covers all 4) so PR macOS jobs stay
+        # within ~1 wave of GitHub's 5-runner cap; push to master and nightly cron run all 4 on macOS too.
+        python-version: ${{ fromJson(github.event_name == 'pull_request' && '["3.14"]' || '["3.11", "3.12", "3.13", "3.14"]') }}
 
     steps:
     - uses: actions/checkout@v4
