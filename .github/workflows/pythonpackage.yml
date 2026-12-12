@@ -56,8 +56,11 @@ jobs:
 
     - name: Test with pytest
       env:
-        VAEX_CACHE_RESULTS: ${{ matrix.cache-results == '1' && '1' || '' }}
+        VAEX_CACHE: ${{ matrix.cache-results == '1' && 'memory' || '' }}
       run: |
+        if [ "${{ matrix.cache-results }}" = "1" ]; then
+          python -c "import vaex; assert vaex.cache.is_on(), (vaex.settings.cache.type, vaex.cache.is_on())"
+        fi
         ./ci/04-run-test-suite.sh
 
     - name: Check ml spec
