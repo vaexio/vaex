@@ -19,6 +19,8 @@ defaults:
 env:
   VAEX_FAST_BUILD: ${{ github.event_name == 'pull_request' && '1' || '0' }}
   HOMEBREW_NO_AUTO_UPDATE: '1'
+  # gcsfs adaptive prefetch can hang inside h5py's file callbacks.
+  USE_EXPERIMENTAL_ADAPTIVE_PREFETCHING: 'false'
 
 jobs:
   main:
