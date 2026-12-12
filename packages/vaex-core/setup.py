@@ -1,4 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from setuptools import setup
+from setuptools.command.build_ext import build_ext
 import sys
 import os
 from setuptools import Extension
@@ -115,20 +118,47 @@ if USE_ABSL:
 if USE_TSL:
     define_macros += [("VAEX_USE_TSL", None)]
 
+# Only PR checks opt in. Keep optimized wheels for release and scheduled builds.
+fast_build = os.environ.get("VAEX_FAST_BUILD") == "1"
+
+
+class FastBuildExt(build_ext):
+    def build_extensions(self):
+        # setuptools -j parallelizes extensions, but superagg alone has 13 sources.
+        # Keep extensions serial because they share string_utils.cpp's object path.
+        compiler = self.compiler
+        if compiler.compiler_type == "msvc":
+            compiler.initialize()
+        compile_sources = compiler.compile
+
+        def parallel_compile(sources, *args, **kwargs):
+            def compile_one(source):
+                return compile_sources([source], *args, **kwargs)
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                return [obj for objects in pool.map(compile_one, sources) for obj in objects]
+
+        compiler.compile = parallel_compile
+        try:
+            super().build_extensions()
+        finally:
+            compiler.compile = compile_sources
+
+
 dll_files = []
 if platform.system().lower() == "windows":
     extra_compile_args = ["/EHsc"]
+    if fast_build:
+        extra_compile_args += ["/Od", "/GL-", "/bigobj"]
     dll_files = ["pcre.dll", "pcrecpp.dll", "vcruntime140_1.dll"]
 else:
     # TODO: maybe enable these flags for non-wheel/conda builds? ["-mtune=native", "-march=native"]
     extra_compile_args = [
         "-std=c++17",
-        "-O3",
-        "-funroll-loops",
         "-Werror=return-type",
         "-Wno-unused-parameter",
     ]
-    extra_compile_args.append("-g")
+    extra_compile_args += ["-O0", "-g0"] if fast_build else ["-O3", "-funroll-loops", "-g"]
     extra_compile_args += extra_dev_options
     if os.environ.get("CI"):
         # this makes sure we catch error in using pybind11, see https://github.com/vaexio/vaex/issues/2439
@@ -244,6 +274,7 @@ extension_superagg = Extension(
 
 setup(
     name=name + "-core",
+    cmdclass={"build_ext": FastBuildExt} if fast_build else {},
     version=version,
     description="Core of vaex",
     long_description="Core of vaex",
