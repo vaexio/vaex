@@ -89,20 +89,27 @@ jobs:
         key: wheel-${{ matrix.only }}
         max-size: 500M
 
-    - name: Cache ccache (musllinux)
-      if: contains(matrix.only, 'musllinux')
+    - name: Cache ccache (Linux)
+      if: runner.os == 'Linux'
       uses: actions/cache@v4
       with:
-        path: ~/.cache/ccache
+        path: |
+          ~/.cache/ccache
+          ~/.cache/ccache-bin
         key: wheel-ccache-${{ matrix.only }}-${{ hashFiles('packages/vaex-core/src/**', 'packages/vaex-core/setup.py') }}
         restore-keys: |
           wheel-ccache-${{ matrix.only }}-
 
-    - name: Mount ccache for musllinux container
-      if: contains(matrix.only, 'musllinux')
+    - name: Setup static ccache for Linux container
+      if: runner.os == 'Linux'
       run: |
-        mkdir -p "$HOME/.cache/ccache"
-        echo "CIBW_CONTAINER_ENGINE=docker; create_args: -v $HOME/.cache/ccache:/ccache" >> "$GITHUB_ENV"
+        mkdir -p "$HOME/.cache/ccache" "$HOME/.cache/ccache-bin"
+        if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
+          ARCH=$(uname -m)
+          URL="https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-${ARCH}-musl-static.tar.xz"
+          curl -fsSL "$URL" | tar -xJ --strip-components=1 -C "$HOME/.cache/ccache-bin" --wildcards '*/ccache'
+        fi
+        echo "CIBW_CONTAINER_ENGINE=docker; create_args: -v $HOME/.cache/ccache:/ccache -v $HOME/.cache/ccache-bin:/ccache-bin:ro" >> "$GITHUB_ENV"
 
     - uses: pypa/cibuildwheel@v4.3.4 # sync version with pip install cibuildwheel above
       with:
@@ -110,7 +117,7 @@ jobs:
         package-dir: packages/vaex-core/
         output-dir: packages/vaex-core/dist/
       env:
-        CIBW_BEFORE_BUILD_LINUX: bash -c "./bin/install_pcre.sh && if command -v apk >/dev/null 2>&1; then apk add --no-cache ccache; fi"
+        CIBW_BEFORE_BUILD_LINUX: bash ./bin/install_pcre.sh
         CIBW_BEFORE_BUILD_MACOS: sudo -E bash bin/install_pcre.sh
         #CIBW_BEFORE_BUILD_WINDOWS:
         CIBW_BUILD_VERBOSITY: 2
@@ -122,12 +129,12 @@ jobs:
         CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair --ignore-in-wheel -w {dest_dir} {wheel}
         CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
         CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
-        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
+        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/ccache-bin:$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
         CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_CCACHE="1" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
         CIBW_ENVIRONMENT_WINDOWS: 'VAEX_CCACHE="1" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro,pch_defines,time_macros"'
 
-    - name: Fix ccache permissions (musllinux)
-      if: contains(matrix.only, 'musllinux')
+    - name: Fix ccache permissions (Linux)
+      if: runner.os == 'Linux'
       run: sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/ccache"
 
     - uses: actions/upload-artifact@v6

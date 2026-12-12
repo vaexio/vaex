@@ -297,14 +297,20 @@ class ParallelBuildExt(build_ext):
         if os.environ.get("VAEX_CCACHE", "").lower() in ("1", "true", "yes"):
             ccache_exe = shutil.which("ccache")
             if ccache_exe:
-                orig_spawn = self.compiler.spawn
-
-                def _ccache_spawn(cmd, *args, **kwargs):
+                def _wrap_cmd(cmd):
                     if ("-c" in cmd or "/c" in cmd) and os.path.basename(cmd[0]).lower() not in ("ccache", "ccache.exe"):
-                        cmd = [ccache_exe, *cmd]
-                    return orig_spawn(cmd, *args, **kwargs)
+                        return [ccache_exe, *cmd]
+                    return cmd
 
-                self.compiler.spawn = _ccache_spawn
+                # setuptools>=82 uses compiler.call() while older setuptools/distutils uses compiler.spawn()
+                for method_name in ("call", "spawn"):
+                    orig = getattr(self.compiler, method_name, None)
+                    if callable(orig):
+                        def _make_wrapper(fn):
+                            def _wrapped(cmd, *args, **kwargs):
+                                return fn(_wrap_cmd(cmd), *args, **kwargs)
+                            return _wrapped
+                        setattr(self.compiler, method_name, _make_wrapper(orig))
 
         jobs = max(1, int(os.environ.get("VAEX_BUILD_JOBS") or os.cpu_count() or 1))
 

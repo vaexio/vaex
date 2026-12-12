@@ -410,7 +410,10 @@ def test_smoke_get_buffers_on_categorical_columns(df_factory):
     interchange_col.get_buffers()
 
 
-@pytest.mark.xfail()
+@pytest.mark.xfail(
+    run=False,
+    reason="Prematurely freed buffer in pandas string interchange causes intermittent segfaults; see #2150",
+)
 def test_interchange_pandas_string_column():
     import pandas as pd
     data = ["foo", "bar"]
