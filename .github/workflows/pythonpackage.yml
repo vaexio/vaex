@@ -26,10 +26,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # setup-python has no Python 3.9 build for Ubuntu 26.04.
+        os: [ubuntu-24.04, windows-latest, macos-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
         include:
-        - os: ubuntu-latest
+        - os: ubuntu-24.04
           python-version: "3.15" # ubuntu-only: h5py/numexpr have no cp315/abi3 wheels yet, so sdist builds need a fresh linux runner with build deps installed
 
     steps:
@@ -44,17 +45,24 @@ jobs:
     - run: python -m pip install --upgrade pip setuptools wheel uv
 
     # - uses: actions/checkout@v5
-    #   if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-latest') }}
+    #   if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-24.04') }}
     #   with:
     #     repository: vaexio/vaex-enterprise
     #     token: ${{ secrets.PAT_PULL_ENTERPRISE }}
     #     path: vaex-enterprise
 
+    - name: Install Linux dependencies
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y graphviz libgraphviz-dev libpcre3-dev ${{ matrix.python-version == '3.15' && 'libhdf5-dev' || '' }}
+
     - name: Setup Graphviz
+      if: runner.os != 'Linux'
       uses: ts-graphviz/setup-graphviz@v2
 
-    - name: Setup PCRE (Nix-only)
-      if: matrix.os != 'windows-latest'
+    - name: Setup PCRE (Mac-only)
+      if: runner.os == 'macOS'
       run: sudo -E bash bin/install_pcre.sh
 
     - name: Install OpenMP runtime (Mac-only)
@@ -65,17 +73,13 @@ jobs:
       if: matrix.os == 'windows-latest'
       uses: ./ci/actions/windll
 
-    - name: Install HDF5 dev headers (3.15-only) # needed to build h5py from sdist until it ships cp315 wheels
-      if: matrix.python-version == '3.15'
-      run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
-
     - name: Install vaex
       run: uv pip install -v --system .[ci]
 
     - run: uv pip freeze
 
 #    - name: Install vaex-enterprise
-#      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-latest') }}
+#      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-24.04') }}
 #      run: |
 #        cd vaex-enterprise
 #        micromamba install -c conda-forge distributed
@@ -96,7 +100,7 @@ jobs:
         ./ci/04-run-test-suite.sh
 
     - name: Test with pytest (with cache on)
-      if: matrix.python-version == '3.12' && matrix.os == 'ubuntu-latest'
+      if: matrix.python-version == '3.12' && runner.os == 'Linux'
       run: |
         VAEX_CACHE_RESULTS=1 ./ci/04-run-test-suite.sh
 
@@ -110,7 +114,7 @@ jobs:
         diff packages/vaex-ml/vaex/ml/spec_new.json packages/vaex-ml/vaex/ml/spec.json
 
 #    - name: Test with pytest (vaex-enterprise)
-#      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-latest') }}
+#      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os == 'ubuntu-24.04') }}
 #      run: |
 #        py.test vaex-enterprise/tests --timeout=1000
 
