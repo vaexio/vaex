@@ -85,7 +85,6 @@ add_library("superutils" MODULE
     "src/hash_string.cpp"
     "src/hash_primitives_pot.cpp"
     "src/hash_object.cpp"
-    "src/hash_primitives_prime.cpp"
     "src/superutils.cpp"
     "src/string_utils.cpp"
     "src/string_utils.cpp"

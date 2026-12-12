@@ -573,7 +573,7 @@ def test_old_years():
 
 
 @pytest.mark.parametrize("binby", [False, True])
-def test_delay_ordinal(binby):
+def test_delay_ordinal(binby, no_vaex_cache):
     df = vaex.from_arrays(x=[1, 2, 2, 3, 3, 3], s=["aap", "aap", "aap", "noot", "noot", "mies"])
     df.ordinal_encode("x", inplace=True)
     df.ordinal_encode("s", inplace=True)
@@ -588,7 +588,7 @@ def test_delay_ordinal(binby):
     assert df.executor.passes == 1
 
 
-def test_delay_non_ordinal_1d():
+def test_delay_non_ordinal_1d(no_vaex_cache):
     df = vaex.from_arrays(s=["aap", "aap", "aap", "noot", "noot", "mies"])
     df.executor.passes = 0
     df2 = df.groupby('s').agg('count', delay=True)
@@ -596,7 +596,7 @@ def test_delay_non_ordinal_1d():
     assert df.executor.passes == 2
 
 
-def test_delay_non_ordinal_2d():
+def test_delay_non_ordinal_2d(no_vaex_cache):
     df = vaex.from_arrays(x=[1, 2, 2, 3, 3, 3], s=["aap", "aap", "aap", "noot", "noot", "mies"])
     df.executor.passes = 0
     df1 = df.groupby('x', agg='count', delay=True)

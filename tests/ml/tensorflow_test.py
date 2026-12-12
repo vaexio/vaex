@@ -1,22 +1,33 @@
+import importlib.util
 import sys
 import pytest
-pytest.importorskip("tensorflow")
 
-import tensorflow.keras as K
+if importlib.util.find_spec("tensorflow") is None:
+    pytest.skip("tensorflow is not installed", allow_module_level=True)
 
 import vaex
 import vaex.ml
-import vaex.ml.tensorflow
+
+
+@pytest.fixture(scope="module")
+def keras():
+    # Defer importing TensorFlow until a worker actually runs this module
+    # so pytest-xdist workers do not all import TF during collection.
+    import tensorflow.keras as K
+    import vaex.ml.tensorflow  # noqa: F401
+    return K
 
 
 # Custom metric used in some of the tests
 def r2_keras(y_true, y_pred):
+    import tensorflow.keras as K
     SS_res =  K.backend.sum(K.backend.square(y_true - y_pred))
     SS_tot = K.backend.sum(K.backend.square(y_true - K.backend.mean(y_true)))
     return (1 - SS_res/(SS_tot + K.backend.epsilon()))
 
 
-def test_keras_model_classification(tmpdir, df_iris):
+def test_keras_model_classification(tmpdir, df_iris, keras):
+    K = keras
     df = df_iris
     copy = df.copy()
     features = ['sepal_width', 'petal_length', 'sepal_length', 'petal_width']
@@ -52,7 +63,8 @@ def test_keras_model_classification(tmpdir, df_iris):
 
 
 @pytest.mark.skipif(sys.version_info[:2] < (3, 9), reason="Doesn't run on keras that gets installed with Python 3.8")
-def test_keras_model_regression(df_example):
+def test_keras_model_regression(df_example, keras):
+    K = keras
     df = df_example
     df = df[:1_000]  # To make the tests run faster
     df_train, df_valid, df_test = df.split_random([0.8, 0.1, 0.1], random_state=42)
@@ -93,7 +105,7 @@ def test_keras_model_regression(df_example):
 
 
 @pytest.mark.parametrize("parallel", [False, True])
-def test_to_keras_generator(df_example, parallel):
+def test_to_keras_generator(df_example, parallel, keras):
     df = df_example
     df = df[:1000]
     features = ['x', 'y', 'z', 'vx', 'vy', 'vx']

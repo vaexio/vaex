@@ -39,8 +39,6 @@ jobs:
           - vaex-server
     steps:
     - uses: actions/checkout@v5
-      with:
-        submodules: true
 
     - uses: actions/setup-python@v5
       with:

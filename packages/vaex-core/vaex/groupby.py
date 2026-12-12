@@ -422,7 +422,7 @@ class GrouperCategory(BinnerBase):
             if self.pre_sort:
                 # we will map from int to int
                 sort_indices = vaex.array_types.to_numpy(sort_indices)
-                fingerprint = self.expression.fingerprint() + "-grouper-sort-mapper"
+                fingerprint = "grouper-sort-mapper-" + vaex.cache.fingerprint(sort_indices, self.min_value)
                 self.hash_map_unique = vaex.hash.HashMapUnique.from_keys(sort_indices + self.min_value, fingerprint=fingerprint)
                 self.min_value = 0
                 self.sort_indices = None

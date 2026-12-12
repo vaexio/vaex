@@ -1,0 +1,70 @@
+name: "Setup Vaex CI environment"
+description: "Install uv, Python venv, ccache, system deps, and Vaex"
+inputs:
+  python-version:
+    required: true
+    description: "Python version to install"
+runs:
+  using: "composite"
+  steps:
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        cache-suffix: py${{ inputs.python-version }}
+        cache-dependency-glob: |
+          setup.py
+          packages/*/setup.py
+          packages/vaex-core/pyproject.toml
+
+    - name: Create Python ${{ inputs.python-version }} venv
+      shell: bash
+      run: |
+        uv venv --seed --managed-python --python "${{ inputs.python-version }}" .venv
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          VENV_PATH=$(cygpath -w "$PWD/.venv")
+          echo "VIRTUAL_ENV=$VENV_PATH" >> "$GITHUB_ENV"
+          echo "$VENV_PATH\\Scripts" >> "$GITHUB_PATH"
+        else
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+        fi
+
+    - uses: hendrikmuhs/ccache-action@86a879376c5009efa9a2a7728594990f279a1c34 # v1.2
+      with:
+        install: binary
+        key: package-${{ runner.os }}-${{ runner.arch }}-py${{ inputs.python-version }}
+
+    - name: Install Linux dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libpcre3-dev ${{ inputs.python-version == '3.15' && 'libhdf5-dev' || '' }}
+
+    - name: Setup system dependencies (Mac-only)
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: |
+        brew install pcre libomp
+        BREW_PREFIX=$(brew --prefix)
+        echo "CFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
+        echo "CXXFLAGS=-I${BREW_PREFIX}/include" >> "$GITHUB_ENV"
+        echo "LDFLAGS=-L${BREW_PREFIX}/lib -Wl,-rpath,${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
+
+    - name: Copy dll (Windows-only)
+      if: runner.os == 'Windows'
+      uses: ./ci/actions/windll
+
+    - name: Install vaex
+      shell: bash
+      env:
+        VAEX_CCACHE: "1"
+        CCACHE_COMPILERCHECK: content
+      run: |
+        uv pip install setuptools wheel "numpy~=2.0"
+        # gcsfs 2026.10 ignores USE_EXPERIMENTAL_ADAPTIVE_PREFETCHING.
+        uv pip install --no-build-isolation-package vaex-core ".[test]" "gcsfs!=2026.10.*"
+        ccache -s

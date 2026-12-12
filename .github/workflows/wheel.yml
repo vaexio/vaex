@@ -17,6 +17,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  VAEX_FAST_BUILD: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+  VAEX_BUILD_JOBS: '4'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+
 jobs:
   build_wheels_matrix:
     runs-on: ubuntu-24.04
@@ -25,8 +30,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - uses: actions/setup-python@v6
         with:
@@ -53,8 +56,8 @@ jobs:
               && cibuildwheel --print-build-identifiers --platform windows --archs AMD64 | jq -nRc '{"only": inputs, "os": "windows-2025"}'
             } | jq -sc
           )
-          echo "include=$MATRIX_INCLUDE" >> $GITHUB_OUTPUT
-          cat $GITHUB_OUTPUT
+          echo "include=$MATRIX_INCLUDE" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
         working-directory: packages/vaex-core/
 
   build_wheels:
@@ -82,10 +85,6 @@ jobs:
         mkdir packages/vaex-core/bin
         cp bin/install_pcre.sh packages/vaex-core/bin/
 
-    - name: Set up QEMU
-      if: runner.os == 'Linux'
-      uses: docker/setup-qemu-action@v3
-
     - uses: pypa/cibuildwheel@v4.3.4 # sync version with pip install cibuildwheel above
       with:
         only: ${{ matrix.only }}
@@ -105,6 +104,9 @@ jobs:
         CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair --ignore-in-wheel -w {dest_dir} {wheel}
         CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
         CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+        # Exercise the release flags on one tested wheel per OS on every PR.
+        VAEX_FAST_BUILD: ${{ github.event_name == 'pull_request' && !contains(fromJSON('["cp312-manylinux_x86_64","cp312-macosx_arm64","cp312-win_amd64"]'), matrix.only) && '1' || '0' }}
+        CIBW_ENVIRONMENT_PASS_LINUX: VAEX_FAST_BUILD VAEX_BUILD_JOBS
         CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="$HOME/.cargo/bin:$PATH"'
         CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib"'
 
@@ -126,15 +128,32 @@ jobs:
       with:
         python-version: '3.12'
 
+    - uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+        cache-dependency-glob: packages/vaex-core/pyproject.toml
+
+    - uses: hendrikmuhs/ccache-action@86a879376c5009efa9a2a7728594990f279a1c34 # v1.2
+      with:
+        install: binary
+        key: sdist-ubuntu-py312
+
     - name: Build sdist
-      run: pipx run build --sdist
+      run: uvx --from build pyproject-build --sdist
       working-directory: packages/vaex-core/
 
     # a file missing from MANIFEST.in only shows up when compiling from the sdist
     - name: Compile and import the sdist
+      env:
+        VAEX_CCACHE: "1"
+        CCACHE_BASEDIR: "/"
+        CCACHE_NOHASHDIR: "1"
+        CCACHE_COMPILERCHECK: content
       run: |
         sudo bash bin/install_pcre.sh
-        python -m pip install packages/vaex-core/dist/*.tar.gz
+        uv pip install --system setuptools wheel "numpy~=2.0"
+        uv pip install --system --no-build-isolation-package vaex-core packages/vaex-core/dist/*.tar.gz
+        ccache -s
         cd /tmp && python -c "import vaex; print(vaex.from_arrays(x=[1,2]))"
 
     - uses: actions/upload-artifact@v6
