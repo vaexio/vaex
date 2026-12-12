@@ -14,24 +14,7 @@ cd docs/source
 # Ensure ~/.ipython exists before parallel nbconvert processes start
 python -c "import IPython.paths as p; p.get_ipython_dir()"
 
-# Run tutorial.ipynb (longest) in parallel with the shorter guides.
-# Guides stay sequential because ml_iris.ipynb and ml_titanic.ipynb both write shuffled.hdf5.
-python -m nbconvert --TagRemovePreprocessor.remove_cell_tags="('skip-ci',)" --to html --execute tutorial.ipynb --ExecutePreprocessor.timeout=240 &
-pid_tutorial=$!
-
-(
-    set -e
-    python -m nbconvert --TagRemovePreprocessor.remove_cell_tags="('skip-ci',)" --to html --execute guides/dask.ipynb --ExecutePreprocessor.timeout=240
-    python -m nbconvert --TagRemovePreprocessor.remove_cell_tags="('skip-ci',)" --to html --execute guides/graphql.ipynb --ExecutePreprocessor.timeout=240
-    python -m nbconvert --TagRemovePreprocessor.remove_cell_tags="('skip-ci',)" --to html --execute guides/io.ipynb --ExecutePreprocessor.timeout=240
-    python -m nbconvert --TagRemovePreprocessor.remove_cell_tags="('skip-ci',)" --to html --execute guides/ml_iris.ipynb --ExecutePreprocessor.timeout=240
-    python -m nbconvert --TagRemovePreprocessor.remove_cell_tags="('skip-ci',)" --to html --execute guides/ml_titanic.ipynb --ExecutePreprocessor.timeout=240
-) &
-pid_guides=$!
-
-error=false
-wait "$pid_tutorial" || error=true
-wait "$pid_guides" || error=true
-if $error; then
-    exit 1
-fi
+# Each notebook runs in its own kernel and writes its own HTML output; xargs fails if any fails.
+printf '%s\n' tutorial.ipynb guides/{dask,graphql,io,ml_iris,ml_titanic}.ipynb |
+    xargs -n 1 -P 3 python -m nbconvert --TagRemovePreprocessor.remove_cell_tags="('skip-ci',)" \
+        --to html --execute --ExecutePreprocessor.timeout=240

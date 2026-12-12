@@ -19,7 +19,8 @@ runs:
     - name: Create Python ${{ inputs.python-version }} venv
       shell: bash
       run: |
-        uv venv --seed --python "${{ inputs.python-version }}" .venv
+        # Prefer uv-managed CPython so macOS 3.9 does not fall back to slow Apple system Python 3.9.6
+        uv venv --seed --python-preference managed --python "${{ inputs.python-version }}" .venv
         if [ "${{ runner.os }}" = "Windows" ]; then
           VENV_PATH=$(cygpath -w "$PWD/.venv")
           echo "VIRTUAL_ENV=$VENV_PATH" >> "$GITHUB_ENV"
@@ -29,50 +30,10 @@ runs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
         fi
 
-    - name: Cache ccache
-      uses: actions/cache@v4
+    - name: Setup ccache
+      uses: ./ci/actions/setup-ccache
       with:
-        path: |
-          ~/.cache/ccache
-          ~/.cache/ccache-bin
-        key: ccache-v2-pkg-${{ inputs.os }}-py${{ inputs.python-version }}-${{ hashFiles('packages/vaex-core/src/**', 'packages/vaex-core/setup.py') }}
-        restore-keys: |
-          ccache-v2-pkg-${{ inputs.os }}-py${{ inputs.python-version }}-
-
-    - name: Setup ccache binary and environment
-      shell: bash
-      run: |
-        mkdir -p "$HOME/.cache/ccache" "$HOME/.cache/ccache-bin"
-        if [ "${{ runner.os }}" = "Windows" ]; then
-          if [ ! -x "$HOME/.cache/ccache-bin/ccache.exe" ]; then
-            curl -fsSL -o ccache.zip "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip"
-            powershell -NoProfile -Command "Expand-Archive -Force ccache.zip ccache-tmp"
-            mv ccache-tmp/ccache-4.14.4-windows-x86_64/ccache.exe "$HOME/.cache/ccache-bin/ccache.exe"
-            rm -rf ccache.zip ccache-tmp
-          fi
-          echo "$(cygpath -w "$HOME/.cache/ccache-bin")" >> "$GITHUB_PATH"
-          echo "CCACHE_DIR=$(cygpath -w "$HOME/.cache/ccache")" >> "$GITHUB_ENV"
-        elif [ "${{ runner.os }}" = "macOS" ]; then
-          if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
-            curl -fsSL "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz" \
-              | tar -xz --strip-components=1 -C "$HOME/.cache/ccache-bin" ccache-4.14.4-darwin/ccache
-          fi
-          echo "$HOME/.cache/ccache-bin" >> "$GITHUB_PATH"
-          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
-        else
-          if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
-            ARCH=$(uname -m)
-            curl -fsSL "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-${ARCH}-musl-static.tar.xz" \
-              | tar -xJ --strip-components=1 -C "$HOME/.cache/ccache-bin" "ccache-4.14.4-linux-${ARCH}-musl-static/ccache"
-          fi
-          echo "$HOME/.cache/ccache-bin" >> "$GITHUB_PATH"
-          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
-        fi
-        echo "VAEX_CCACHE=1" >> "$GITHUB_ENV"
-        echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
-        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
-        echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"
-        echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro,pch_defines,time_macros" >> "$GITHUB_ENV"
+        cache-key-prefix: ccache-v3-pkg-${{ inputs.os }}-py${{ inputs.python-version }}-fast${{ env.VAEX_FAST_BUILD || '0' }}
 
     - name: Cache PCRE (Linux-only)
       if: inputs.os == 'ubuntu-latest'
@@ -120,9 +81,8 @@ runs:
 
     - name: Install vaex
       shell: bash
-      env:
-        VAEX_FAST_BUILD: "1"
       run: |
         uv pip install setuptools wheel "numpy~=2.0"
-        uv pip install --no-build-isolation-package vaex-core ".[test]"
+        # gcsfs 2026.10 ignores USE_EXPERIMENTAL_ADAPTIVE_PREFETCHING (see pythonpackage.yml)
+        uv pip install --no-build-isolation-package vaex-core ".[test]" "gcsfs!=2026.10.*"
         ccache -s || true

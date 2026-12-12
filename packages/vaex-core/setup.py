@@ -120,21 +120,19 @@ if USE_TSL:
 
 dll_files = []
 fast_build = os.environ.get("VAEX_FAST_BUILD", "").lower() in ("1", "true", "yes")
-debug_build = os.environ.get("VAEX_BUILD_DEBUG", "").lower() in ("1", "true", "yes")
 if platform.system().lower() == "windows":
-    # /GL is stripped from MSVC compile_options in ParallelBuildExt to avoid ~3.5m LTCG link stalls
     extra_compile_args = ["/EHsc"]
+    if fast_build:
+        extra_compile_args += ["/Od", "/GL-", "/bigobj"]
     dll_files = ["pcre.dll", "pcrecpp.dll", "vcruntime140_1.dll"]
 else:
     # TODO: maybe enable these flags for non-wheel/conda builds? ["-mtune=native", "-march=native"]
-    opt_flags = ["-O1"] if fast_build else ["-O3", "-funroll-loops"]
     extra_compile_args = [
         "-std=c++17",
-        *opt_flags,
         "-Werror=return-type",
         "-Wno-unused-parameter",
-        "-g" if debug_build else "-g0",
     ]
+    extra_compile_args += ["-O0", "-g0"] if fast_build else ["-O3", "-funroll-loops", "-g"]
     extra_compile_args += extra_dev_options
     if os.environ.get("CI"):
         # this makes sure we catch error in using pybind11, see https://github.com/vaexio/vaex/issues/2439
@@ -267,148 +265,79 @@ def _source_compile_priority(src):
 
 
 class ParallelBuildExt(build_ext):
-    """Compile all extension translation units in parallel across CPU cores."""
+    """Compile each extension's translation units concurrently with bounded workers."""
 
     def build_extensions(self):
-        try:
-            from setuptools.modified import newer_group
-        except ImportError:
-            from distutils.dep_util import newer_group
-
-        self.check_extensions_list(self.extensions)
-
-        if self.compiler.compiler_type == "msvc":
-            if not self.compiler.initialized:
-                self.compiler.initialize()
-            # Strip /GL (whole-program optimization) so linking avoids ~3.5m single-threaded LTCG
-            # and ccache can cache MSVC object files cleanly.
+        compiler = self.compiler
+        is_msvc = compiler.compiler_type == "msvc"
+        if is_msvc and not getattr(compiler, "initialized", False):
+            compiler.initialize()
+        if is_msvc and fast_build:
+            # Only strip /GL and /LTCG on fast PR builds; release builds keep full MSVC flags.
             for attr in ("compile_options", "compile_options_debug"):
-                flags = getattr(self.compiler, attr, None)
+                flags = getattr(compiler, attr, None)
                 if flags:
-                    new_flags = [f for f in flags if f.upper() != "/GL"]
-                    if fast_build:
-                        new_flags = ["/Od" if f.upper() == "/O2" else f for f in new_flags]
-                    setattr(self.compiler, attr, new_flags)
+                    setattr(compiler, attr, ["/Od" if f.upper() == "/O2" else f for f in flags if f.upper() != "/GL"])
             for attr in ("ldflags_shared", "ldflags_shared_debug"):
-                flags = getattr(self.compiler, attr, None)
+                flags = getattr(compiler, attr, None)
                 if flags:
-                    setattr(self.compiler, attr, [f for f in flags if f.upper() != "/LTCG"])
+                    setattr(compiler, attr, [f for f in flags if f.upper() != "/LTCG"])
 
+        saved_methods = {}
         if os.environ.get("VAEX_CCACHE", "").lower() in ("1", "true", "yes"):
             ccache_exe = shutil.which("ccache")
             if ccache_exe:
-                is_msvc = self.compiler.compiler_type == "msvc"
-
                 def _wrap_cmd(cmd):
                     if ("-c" in cmd or "/c" in cmd) and os.path.basename(cmd[0]).lower() not in ("ccache", "ccache.exe"):
                         if is_msvc:
-                            # Rewrite setuptools' /Tp<file>.cpp to plain <file>.cpp so ccache caches MSVC calls
-                            rewritten = []
-                            for arg in cmd:
-                                if arg.startswith("/Tp") and arg.lower().endswith((".cpp", ".cc", ".cxx")):
-                                    rewritten.append(arg[3:])
-                                elif arg.startswith("/Tc") and arg.lower().endswith(".c"):
-                                    rewritten.append(arg[3:])
-                                else:
-                                    rewritten.append(arg)
-                            cmd = rewritten
+                            # Rewrite setuptools' /Tp<file>.cpp to <file>.cpp so ccache caches MSVC calls.
+                            cmd = [
+                                a[3:] if (a.startswith("/Tp") and a.lower().endswith((".cpp", ".cc", ".cxx")))
+                                or (a.startswith("/Tc") and a.lower().endswith(".c")) else a
+                                for a in cmd
+                            ]
                         return [ccache_exe, *cmd]
                     return cmd
 
                 # setuptools>=82 uses compiler.call() while older setuptools/distutils uses compiler.spawn()
                 for method_name in ("call", "spawn"):
-                    orig = getattr(self.compiler, method_name, None)
+                    orig = getattr(compiler, method_name, None)
                     if callable(orig):
+                        saved_methods[method_name] = orig
                         def _make_wrapper(fn):
                             def _wrapped(cmd, *args, **kwargs):
                                 return fn(_wrap_cmd(cmd), *args, **kwargs)
                             return _wrapped
-                        setattr(self.compiler, method_name, _make_wrapper(orig))
+                        setattr(compiler, method_name, _make_wrapper(orig))
 
-        jobs = max(1, int(os.environ.get("VAEX_BUILD_JOBS") or os.cpu_count() or 1))
+        env_jobs = os.environ.get("VAEX_BUILD_JOBS")
+        jobs = max(1, int(env_jobs)) if env_jobs else max(1, min(os.cpu_count() or 1, 4))
+        compile_sources = compiler.compile
 
-        compile_tasks = []
-        link_specs = []
-        for ext in self.extensions:
-            sources = self.swig_sources(list(ext.sources), ext)
-            ext_path = self.get_ext_fullpath(ext.name)
-            depends = sources + ext.depends
-            if not (self.force or newer_group(depends, ext_path, "newer")):
-                continue
-
-            # Resolve lazy include_dirs (e.g. get_numpy_include) on the main thread
-            include_dirs = [str(d) for d in (ext.include_dirs or [])]
-            macros = list(ext.define_macros or [])
-            for undef in ext.undef_macros or []:
-                macros.append((undef,))
-            # Per-extension temp dir avoids object path collisions (e.g. string_utils.cpp)
-            output_dir = os.path.join(self.build_temp, ext.name)
-            expected_objs = self.compiler.object_filenames(sources, strip_dir=0, output_dir=output_dir)
-            for obj in expected_objs:
-                os.makedirs(os.path.dirname(obj), exist_ok=True)
-            os.makedirs(os.path.dirname(ext_path), exist_ok=True)
-
+        def _parallel_compile(sources, output_dir=None, macros=None, include_dirs=None, *args, **kwargs):
+            # Resolve lazy include_dirs (e.g. get_numpy_include) on the main thread before spawning workers.
+            resolved_includes = [str(d) for d in include_dirs] if include_dirs is not None else None
+            if len(sources) <= 1 or jobs <= 1:
+                return compile_sources(sources, output_dir, macros, resolved_includes, *args, **kwargs)
+            indexed = sorted(enumerate(sources), key=lambda item: _source_compile_priority(item[1]))
             objects = [None] * len(sources)
-            extra_args = list(ext.extra_compile_args or [])
-            for idx, src in enumerate(sources):
-                compile_tasks.append((
-                    _source_compile_priority(src),
-                    ext,
-                    idx,
-                    src,
-                    output_dir,
-                    macros,
-                    include_dirs,
-                    extra_args,
-                    ext.depends,
-                    objects,
-                ))
-            link_specs.append((ext, sources, ext_path, output_dir, objects))
 
-        if not link_specs:
-            return
+            def _compile_one(item):
+                idx, src = item
+                return idx, compile_sources([src], output_dir, macros, resolved_includes, *args, **kwargs)[0]
 
-        compile_tasks.sort(key=lambda item: item[0])
+            with ThreadPoolExecutor(max_workers=min(jobs, len(sources))) as pool:
+                for idx, obj in pool.map(_compile_one, indexed):
+                    objects[idx] = obj
+            return objects
 
-        def _compile_one(task):
-            _, _, idx, src, output_dir, macros, include_dirs, extra_args, depends, objects = task
-            compiled = self.compiler.compile(
-                [src],
-                output_dir=output_dir,
-                macros=macros,
-                include_dirs=include_dirs,
-                debug=self.debug,
-                extra_postargs=extra_args,
-                depends=depends,
-            )
-            objects[idx] = compiled[0]
-
-        with ThreadPoolExecutor(max_workers=min(jobs, len(compile_tasks))) as pool:
-            futures = [pool.submit(_compile_one, task) for task in compile_tasks]
-            for fut in futures:
-                fut.result()
-
-        def _link_one(spec):
-            ext, sources, ext_path, output_dir, objects = spec
-            extra_objects = list(ext.extra_objects or [])
-            language = ext.language or self.compiler.detect_language(sources)
-            self.compiler.link_shared_object(
-                objects + extra_objects,
-                ext_path,
-                libraries=self.get_libraries(ext),
-                library_dirs=ext.library_dirs,
-                runtime_library_dirs=ext.runtime_library_dirs,
-                extra_postargs=ext.extra_link_args or [],
-                export_symbols=self.get_export_symbols(ext),
-                debug=self.debug,
-                build_temp=output_dir,
-                target_lang=language,
-            )
-
-        with ThreadPoolExecutor(max_workers=min(jobs, len(link_specs))) as pool:
-            futures = [pool.submit(_link_one, spec) for spec in link_specs]
-            for fut in futures:
-                fut.result()
+        compiler.compile = _parallel_compile
+        try:
+            super().build_extensions()
+        finally:
+            compiler.compile = compile_sources
+            for method_name, orig in saved_methods.items():
+                setattr(compiler, method_name, orig)
 
 
 setup(

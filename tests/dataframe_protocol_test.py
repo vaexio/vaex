@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import numpy as np
 import pyarrow as pa
 import pytest
@@ -411,20 +413,25 @@ def test_smoke_get_buffers_on_categorical_columns(df_factory):
 
 
 @pytest.mark.xfail(
-    run=False,
     reason="Prematurely freed buffer in pandas string interchange causes intermittent segfaults; see #2150",
 )
 def test_interchange_pandas_string_column():
     import pandas as pd
-    data = ["foo", "bar"]
     try:
-        from pandas.api.interchange import from_dataframe
+        from pandas.api.interchange import from_dataframe  # noqa: F401
     except ImportError:
         pytest.skip(f"pandas.api.interchange not found ({pd.__version__})")
-    pd_df = pd.DataFrame({"x": pd.Series(data, dtype=pd.StringDtype())})
-    pd_interchange_df = pd_df.__dataframe__()
-    vaex_df = _from_dataframe_to_vaex(pd_interchange_df)
-    assert vaex_df["x"].tolist() == data
+    # Run in a subprocess so an intermittent use-after-free segfault cannot kill an xdist worker.
+    script = (
+        "import pandas as pd; "
+        "from vaex.dataframe_protocol import _from_dataframe_to_vaex; "
+        "data = ['foo', 'bar']; "
+        "pd_df = pd.DataFrame({'x': pd.Series(data, dtype=pd.StringDtype())}); "
+        "vaex_df = _from_dataframe_to_vaex(pd_df.__dataframe__()); "
+        "assert vaex_df['x'].tolist() == data"
+    )
+    proc = subprocess.run([sys.executable, "-c", script], check=False)
+    assert proc.returncode == 0
 
 
 def test_string_buffers(df_factory):

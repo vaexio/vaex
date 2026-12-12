@@ -16,18 +16,27 @@ defaults:
   run:
     shell: bash
 
+env:
+  VAEX_FAST_BUILD: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  # gcsfs adaptive prefetch can deadlock inside h5py's file callbacks.
+  USE_EXPERIMENTAL_ADAPTIVE_PREFETCHING: 'false'
+
 jobs:
   main:
-    name: ${{ matrix.os }} / py${{ matrix.python-version }}${{ matrix.cache-results && ' (cache)' || '' }}
+    name: ${{ matrix.os }} / py${{ matrix.python-version }}${{ matrix.cache-results == '1' && ' (cache)' || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        # Explicit axis so the Ubuntu 3.12 cache=1 include adds a separate job instead of overwriting cache=0.
+        cache-results: ["0"]
         include:
         - os: ubuntu-latest
           python-version: "3.15" # ubuntu-only: h5py/numexpr have no cp315/abi3 wheels yet, so sdist builds need a fresh linux runner with build deps installed
+          cache-results: "0"
         - os: ubuntu-latest
           python-version: "3.12"
           cache-results: "1"
@@ -47,21 +56,35 @@ jobs:
 
     - name: Test with pytest
       env:
-        VAEX_CACHE_RESULTS: ${{ matrix.cache-results || '' }}
+        VAEX_CACHE_RESULTS: ${{ matrix.cache-results == '1' && '1' || '' }}
       run: |
         ./ci/04-run-test-suite.sh
 
     - name: Check ml spec
       # catboost is not installed on 3.15 (no cp315 wheel), so the registry
       # there legitimately lacks the catboost models and the spec diff fails
-      if: matrix.python-version != '3.15' && !matrix.cache-results
+      if: matrix.python-version != '3.15' && matrix.cache-results == '0'
       run: |
         uv pip install "dask[dataframe]"
         python -m vaex.ml.spec packages/vaex-ml/vaex/ml/spec_new.json
         diff packages/vaex-ml/vaex/ml/spec_new.json packages/vaex-ml/vaex/ml/spec.json
 
+    - name: Authenticate Google Cloud Platform
+      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os != 'windows-latest') && (matrix.cache-results == '0') }}
+      uses: google-github-actions/auth@v2
+      with:
+        credentials_json: ${{ secrets.GCP_SA_KEY_VAEX }}
+        create_credentials_file: true
+
+    - name: Test vaex-contrib
+      # do not run in a PR from someone else, skip windows
+      if: ${{ (github.event.pull_request.head.repo.full_name == 'vaexio/vaex') && (matrix.os != 'windows-latest') && (matrix.cache-results == '0') }}
+      env:
+        PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_VAEX }}
+      run: ./ci/06-run-contrib-tests.sh
+
     - name: Test command line
-      if: ${{ !matrix.cache-results }}
+      if: matrix.cache-results == '0'
       run: |
         vaex convert ~/.vaex/data/helmi-dezeeuw-2000-FeH-v2-10percent.hdf5 test.parquet
         VAEX_PROGRESS_TYPE=rich vaex convert ~/.vaex/data/helmi-dezeeuw-2000-FeH-v2-10percent.hdf5 test.parquet
@@ -69,19 +92,19 @@ jobs:
         vaex settings md
 
     - name: Test server
-      if: matrix.os != 'windows-latest' && !matrix.cache-results
+      if: matrix.os != 'windows-latest' && matrix.cache-results == '0'
       run: |
         vaex server --add-example --port 9999 &
 
     - name: Wait for Vaex server
-      if: matrix.os != 'windows-latest' && !matrix.cache-results
+      if: matrix.os != 'windows-latest' && matrix.cache-results == '0'
       uses: ifaxity/wait-on-action@v1
       with:
         resource: http-get://localhost:9999/hello
         timeout: 5000
 
     - name: Use the Vaex server
-      if: matrix.os != 'windows-latest' && !matrix.cache-results
+      if: matrix.os != 'windows-latest' && matrix.cache-results == '0'
       run: |
         python -c "import vaex; df = vaex.open('ws://localhost:9999/example'); df.x.sum()"
         curl -i http://localhost:9999/histogram/example/x
@@ -115,17 +138,3 @@ jobs:
 
     - name: Test notebooks
       run: ./ci/05-run-notebooks.sh
-
-    - name: Authenticate Google Cloud Platform
-      if: ${{ github.event.pull_request.head.repo.full_name == 'vaexio/vaex' }}
-      uses: google-github-actions/auth@v2
-      with:
-        credentials_json: ${{ secrets.GCP_SA_KEY_VAEX }}
-        create_credentials_file: true
-
-    - name: Test vaex-contrib
-      # do not run in a PR from someone else
-      if: ${{ github.event.pull_request.head.repo.full_name == 'vaexio/vaex' }}
-      env:
-        PROJECT_ID: ${{ secrets.GCP_PROJECT_ID_VAEX }}
-      run: ./ci/06-run-contrib-tests.sh
