@@ -76,7 +76,8 @@ jobs:
       uses: ./ci/actions/windll
 
     - name: Install vaex
-      run: uv pip install -v --system .[ci]
+      # gcsfs 2026.10 ignores USE_EXPERIMENTAL_ADAPTIVE_PREFETCHING.
+      run: uv pip install -v --system ".[ci]" "gcsfs!=2026.10.*"
 
     - run: uv pip freeze
 
