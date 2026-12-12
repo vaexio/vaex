@@ -19,10 +19,11 @@ def test_dict_col(tmpdir):
         'col3': pa.dictionary(pa.int16(), pa.string()),
     })
 
+    rng = np.random.default_rng(0)
     table = pa.table({
         'col1': range(10),
-        'col2': np.random.randn(10),
-        'col3': list(np.random.choice(['A', 'B', 'C'], 10)),
+        'col2': rng.standard_normal(10),
+        'col3': ['A', 'B', 'C', 'A', 'B', 'C', 'A', 'B', 'C', 'A'],
     }, schema=schema)
 
     pq.write_table(table, parquet_path)
