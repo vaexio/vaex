@@ -297,8 +297,21 @@ class ParallelBuildExt(build_ext):
         if os.environ.get("VAEX_CCACHE", "").lower() in ("1", "true", "yes"):
             ccache_exe = shutil.which("ccache")
             if ccache_exe:
+                is_msvc = self.compiler.compiler_type == "msvc"
+
                 def _wrap_cmd(cmd):
                     if ("-c" in cmd or "/c" in cmd) and os.path.basename(cmd[0]).lower() not in ("ccache", "ccache.exe"):
+                        if is_msvc:
+                            # Rewrite setuptools' /Tp<file>.cpp to plain <file>.cpp so ccache caches MSVC calls
+                            rewritten = []
+                            for arg in cmd:
+                                if arg.startswith("/Tp") and arg.lower().endswith((".cpp", ".cc", ".cxx")):
+                                    rewritten.append(arg[3:])
+                                elif arg.startswith("/Tc") and arg.lower().endswith(".c"):
+                                    rewritten.append(arg[3:])
+                                else:
+                                    rewritten.append(arg)
+                            cmd = rewritten
                         return [ccache_exe, *cmd]
                     return cmd
 

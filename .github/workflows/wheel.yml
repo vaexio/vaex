@@ -82,34 +82,45 @@ jobs:
         mkdir -p packages/vaex-core/bin
         cp bin/install_pcre.sh packages/vaex-core/bin/
 
-    - name: Setup ccache (macOS & Windows)
-      if: startswith(matrix.os, 'macos') || startswith(matrix.os, 'windows')
-      uses: hendrikmuhs/ccache-action@v1.2
-      with:
-        key: wheel-${{ matrix.only }}
-        max-size: 500M
-
-    - name: Cache ccache (Linux)
-      if: runner.os == 'Linux'
+    - name: Cache ccache
       uses: actions/cache@v4
       with:
         path: |
           ~/.cache/ccache
           ~/.cache/ccache-bin
-        key: wheel-ccache-${{ matrix.only }}-${{ hashFiles('packages/vaex-core/src/**', 'packages/vaex-core/setup.py') }}
+        key: wheel-ccache-v2-${{ matrix.only }}-${{ hashFiles('packages/vaex-core/src/**', 'packages/vaex-core/setup.py') }}
         restore-keys: |
-          wheel-ccache-${{ matrix.only }}-
+          wheel-ccache-v2-${{ matrix.only }}-
 
-    - name: Setup static ccache for Linux container
-      if: runner.os == 'Linux'
+    - name: Setup ccache binary
+      shell: bash
       run: |
         mkdir -p "$HOME/.cache/ccache" "$HOME/.cache/ccache-bin"
-        if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
-          ARCH=$(uname -m)
-          URL="https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-${ARCH}-musl-static.tar.xz"
-          curl -fsSL "$URL" | tar -xJ --strip-components=1 -C "$HOME/.cache/ccache-bin" --wildcards '*/ccache'
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          if [ ! -x "$HOME/.cache/ccache-bin/ccache.exe" ]; then
+            curl -fsSL -o /tmp/ccache.zip "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip"
+            unzip -j -o /tmp/ccache.zip "ccache-4.14.4-windows-x86_64/ccache.exe" -d "$HOME/.cache/ccache-bin"
+            rm -f /tmp/ccache.zip
+          fi
+          echo "$(cygpath -w "$HOME/.cache/ccache-bin")" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$(cygpath -w "$HOME/.cache/ccache")" >> "$GITHUB_ENV"
+        elif [ "${{ runner.os }}" = "macOS" ]; then
+          if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
+            curl -fsSL "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz" \
+              | tar -xz --strip-components=1 -C "$HOME/.cache/ccache-bin" ccache-4.14.4-darwin/ccache
+          fi
+          echo "$HOME/.cache/ccache-bin" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+        else
+          if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
+            ARCH=$(uname -m)
+            curl -fsSL "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-${ARCH}-musl-static.tar.xz" \
+              | tar -xJ --strip-components=1 -C "$HOME/.cache/ccache-bin" "ccache-4.14.4-linux-${ARCH}-musl-static/ccache"
+          fi
+          echo "CIBW_CONTAINER_ENGINE=docker; create_args: -v $HOME/.cache/ccache:/ccache -v $HOME/.cache/ccache-bin:/ccache-bin:ro" >> "$GITHUB_ENV"
         fi
-        echo "CIBW_CONTAINER_ENGINE=docker; create_args: -v $HOME/.cache/ccache:/ccache -v $HOME/.cache/ccache-bin:/ccache-bin:ro" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
+        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
 
     - uses: pypa/cibuildwheel@v4.3.4 # sync version with pip install cibuildwheel above
       with:
@@ -129,13 +140,19 @@ jobs:
         CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair --ignore-in-wheel -w {dest_dir} {wheel}
         CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
         CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
-        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/ccache-bin:$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
+        CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/ccache-bin:$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_MAXSIZE="500M" CCACHE_COMPILERCHECK="content" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
         CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_CCACHE="1" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
         CIBW_ENVIRONMENT_WINDOWS: 'VAEX_CCACHE="1" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro,pch_defines,time_macros"'
 
-    - name: Fix ccache permissions (Linux)
-      if: runner.os == 'Linux'
-      run: sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/ccache"
+    - name: Show ccache stats and fix permissions
+      shell: bash
+      run: |
+        if [ "${{ runner.os }}" = "Linux" ]; then
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/ccache"
+          CCACHE_DIR="$HOME/.cache/ccache" "$HOME/.cache/ccache-bin/ccache" -s || true
+        else
+          ccache -s || true
+        fi
 
     - uses: actions/upload-artifact@v6
       with:
@@ -160,11 +177,26 @@ jobs:
       with:
         enable-cache: true
 
-    - name: Setup ccache
-      uses: hendrikmuhs/ccache-action@v1.2
+    - name: Cache ccache
+      uses: actions/cache@v4
       with:
-        key: wheel-sdist
-        max-size: 500M
+        path: |
+          ~/.cache/ccache
+          ~/.cache/ccache-bin
+        key: wheel-ccache-v2-sdist-${{ hashFiles('packages/vaex-core/src/**', 'packages/vaex-core/setup.py') }}
+        restore-keys: |
+          wheel-ccache-v2-sdist-
+
+    - name: Setup ccache binary
+      run: |
+        mkdir -p "$HOME/.cache/ccache" "$HOME/.cache/ccache-bin"
+        if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
+          ARCH=$(uname -m)
+          curl -fsSL "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-${ARCH}-musl-static.tar.xz" \
+            | tar -xJ --strip-components=1 -C "$HOME/.cache/ccache-bin" "ccache-4.14.4-linux-${ARCH}-musl-static/ccache"
+        fi
+        echo "$HOME/.cache/ccache-bin" >> "$GITHUB_PATH"
+        echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
 
     - name: Build sdist
       run: uvx --from build pyproject-build --sdist
@@ -174,6 +206,8 @@ jobs:
     - name: Compile and import the sdist
       env:
         VAEX_CCACHE: "1"
+        CCACHE_MAXSIZE: "500M"
+        CCACHE_COMPILERCHECK: "content"
         CCACHE_BASEDIR: "/"
         CCACHE_NOHASHDIR: "1"
         CCACHE_SLOPPINESS: "include_file_mtime,include_file_ctime,file_macro"
@@ -181,6 +215,7 @@ jobs:
         sudo bash bin/install_pcre.sh
         uv pip install --system setuptools wheel "numpy~=2.0"
         uv pip install --system --no-build-isolation-package vaex-core packages/vaex-core/dist/*.tar.gz
+        ccache -s || true
         cd /tmp && python -c "import vaex; print(vaex.from_arrays(x=[1,2]))"
 
     - uses: actions/upload-artifact@v6
