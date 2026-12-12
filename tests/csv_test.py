@@ -44,7 +44,7 @@ def test_row_count_csv():
 
 @pytest.mark.parametrize("l1", list(range(1, 3)))
 @pytest.mark.parametrize("l2", list(range(1, 3)))
-def test_chunk_iterator(l1, l2):
+def test_chunk_iterator(l1, l2, tmp_path):
     i1 = 0
     i2 = i1 + l1
     i3 = i2 + l2
@@ -53,8 +53,7 @@ def test_chunk_iterator(l1, l2):
     g = x // 3
     ds = vaex.dataset.DatasetArrays(x=x, y=y, g=g)
     df_original = df = vaex.from_dataset(ds)
-    path = HERE / 'data' / 'csv' / 'test.csv'
-    path.parent.mkdir(exist_ok=True)
+    path = tmp_path / 'test.csv'
     df_original.export(str(path))
 
     df = vaex.from_csv_arrow(str(path), chunk_size=20, newline_readahead=10, lazy=True)
