@@ -70,18 +70,22 @@ function build_simple {
     local archive=${name_version}.${ext}
     local cflags=""
     fetch_unpack $url/$archive
+    local jobs
+    jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+    local fast_configure="--disable-static --disable-dependency-tracking"
     if [ "$ARCHFLAGS" = "-arch arm64" ]; then
         (cd $name_version \
-            && CPPFLAGS="-arch arm64" CFLAGS="-arch arm64" LDFLAGS="-arch arm64"  ./configure --prefix=$BUILD_PREFIX $configure_args $ --host=arm-apple-darwin --build=x86_64-apple-darwin11.0.0 \
-            && make uninstall \
-            && make -j4 \
+            && CPPFLAGS="-arch arm64" CFLAGS="-arch arm64" LDFLAGS="-arch arm64"  ./configure --prefix=$BUILD_PREFIX $fast_configure $configure_args --host=arm-apple-darwin --build=x86_64-apple-darwin11.0.0 \
+            && make -j"$jobs" \
             && make install)
     else
         (cd $name_version \
-            && ./configure --prefix=$BUILD_PREFIX $configure_args $cflags\
-            && make uninstall \
-            && make -j4 \
+            && ./configure --prefix=$BUILD_PREFIX $fast_configure $configure_args $cflags\
+            && make -j"$jobs" \
             && make install)
+    fi
+    if command -v ldconfig >/dev/null 2>&1; then
+        ldconfig
     fi
     # touch "${name}-stamp"
 }
@@ -93,13 +97,28 @@ function build_pcre {
     build_simple pcre $PCRE_VERSION http://ftp.exim.org/pub/pcre/
 }
 
+function has_pcre_dev() {
+    # Skip expensive package manager calls (e.g. dnf metadata refresh on manylinux)
+    # when pcre C++ headers are already installed.
+    for inc in /usr/include/pcrecpp.h /usr/local/include/pcrecpp.h /opt/homebrew/include/pcrecpp.h; do
+        if [ -f "$inc" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 function install_precompiled() {
     # Mac https://formulae.brew.sh/formula/pcre
     # DebianUbuntu https://packages.ubuntu.com/libpcre3-dev
     # Alpine https://pkgs.alpinelinux.org/package/edge/main/x86_64/pcre
     # RHEL https://git.almalinux.org/rpms/pcre
+    if has_pcre_dev; then
+        echo "pcre headers already installed"
+        return 0
+    fi
     if [ -n "$(which brew)" ]; then
-        brew install pcre
+        HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install pcre
     elif [ -n "$(which apt)" ]; then
         apt update
         apt install -y libpcre3-dev

@@ -1,3 +1,4 @@
+import multiprocessing
 import numpy as np
 import pyarrow as pa
 import pytest
@@ -410,14 +411,23 @@ def test_smoke_get_buffers_on_categorical_columns(df_factory):
     interchange_col.get_buffers()
 
 
-@pytest.mark.xfail()
+@xfail_memory_bug
 def test_interchange_pandas_string_column():
+    pytest.importorskip("pandas.api.interchange")
+    # A freed string buffer can crash the interpreter. Keep the pytest worker alive.
+    process = multiprocessing.get_context("spawn").Process(target=_check_pandas_string_column)
+    process.start()
+    process.join(60)
+    if process.is_alive():
+        process.kill()
+        process.join()
+        pytest.fail("pandas interchange timed out")
+    assert process.exitcode == 0
+
+
+def _check_pandas_string_column():
     import pandas as pd
     data = ["foo", "bar"]
-    try:
-        from pandas.api.interchange import from_dataframe
-    except ImportError:
-        pytest.skip(f"pandas.api.interchange not found ({pd.__version__})")
     pd_df = pd.DataFrame({"x": pd.Series(data, dtype=pd.StringDtype())})
     pd_interchange_df = pd_df.__dataframe__()
     vaex_df = _from_dataframe_to_vaex(pd_interchange_df)

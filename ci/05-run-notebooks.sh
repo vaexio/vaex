@@ -2,7 +2,8 @@
 set -ex
 
 export VAEX_SERVER_OVERRIDE='{"dataframe.vaex.io":"dataframe-dev.vaex.io"}'
-uv pip install --system healpy
+uv pip install healpy
+python -c "import IPython.paths as p; p.get_ipython_dir()"
 cd docs/source
 
 # Each notebook has its own kernel and HTML output. xargs fails if any kernel fails.
