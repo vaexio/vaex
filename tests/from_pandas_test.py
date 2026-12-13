@@ -48,3 +48,53 @@ def test_from_pandas():
     assert vaex_df.float_missing.values[[0, 2, 3, 4]].tolist() == [1.0, -2.0, 1.5, 0.0]
     assert np.isnan(vaex_df.float_missing.values[1])
     assert vaex_df.float_missing_masked.tolist() == [1.0, None, -2.0, 1.5, 0.0]
+
+
+def test_pandas_roundtrip_dtypes():
+    pandas_df = pd.DataFrame({
+        'text': ['hello', None, '', '世界'],
+        'text_string': pd.Series(['a', None, 'b', 'c'], dtype='string'),
+        'int_nullable': pd.Series([1, None, 3, 4], dtype='Int64'),
+        'float_nullable': pd.Series([1.5, None, 3.5, 4.5], dtype='Float64'),
+        'dt_us': pd.Series(pd.to_datetime([
+            '2020-01-01 10:30:00',
+            '2021-06-15 14:45:30',
+            None,
+            '2022-03-04 05:06:07',
+        ])).astype('datetime64[us]'),
+        'dt_ns': pd.Series(pd.to_datetime([
+            '2020-01-01 10:30:00',
+            '2021-06-15 14:45:30',
+            None,
+            '2022-03-04 05:06:07',
+        ])).astype('datetime64[ns]'),
+        'cat_str': pd.Categorical(['a', 'b', 'a', None]),
+        'cat_int': pd.Categorical([10, 20, 10, 30]),
+    })
+
+    vaex_df = vaex.from_pandas(pandas_df)
+    assert vaex_df['text'].dtype == str
+    assert vaex_df['text'].tolist() == ['hello', None, '', '世界']
+    assert vaex_df['text_string'].dtype == str
+    assert vaex_df['text_string'].tolist() == ['a', None, 'b', 'c']
+    assert vaex_df['int_nullable'].tolist() == [1, None, 3, 4]
+    assert vaex_df['float_nullable'].tolist() == [1.5, None, 3.5, 4.5]
+    assert vaex_df['dt_us'].dt.year.tolist()[:2] == [2020, 2021]
+    assert vaex_df['dt_us'].dt.floor('H').tolist()[:2] == vaex_df['dt_us'].dt.floor('h').tolist()[:2]
+    assert vaex_df['dt_ns'].dt.year.tolist()[:2] == [2020, 2021]
+    assert vaex_df['cat_str'].tolist() == ['a', 'b', 'a', None]
+    assert vaex_df['cat_int'].tolist() == [10, 20, 10, 30]
+
+    roundtrip_pdf = vaex_df.to_pandas_df()
+    assert roundtrip_pdf['text'].iloc[0] == 'hello'
+    assert pd.isna(roundtrip_pdf['text'].iloc[1])
+    assert roundtrip_pdf['text'].iloc[2] == ''
+    assert roundtrip_pdf['text'].iloc[3] == '世界'
+    assert roundtrip_pdf['dt_us'].dt.year.iloc[0] == 2020
+    assert roundtrip_pdf['cat_str'].iloc[0] == 'a'
+    assert pd.isna(roundtrip_pdf['cat_str'].iloc[3])
+
+    # Big-endian buffers (e.g. from HDF5) must be normalized to native byte order for pandas 3
+    big_endian_df = vaex.from_arrays(x=np.array([1.0, 2.0, 1.0], dtype='>f8'))
+    big_endian_pdf = big_endian_df.to_pandas_df()
+    assert big_endian_pdf['x'].value_counts().to_dict() == {1.0: 2, 2.0: 1}
