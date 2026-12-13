@@ -1,0 +1,54 @@
+name: "Setup ccache"
+description: "Install and cache prebuilt ccache 4.14.4 binary and compiler cache"
+inputs:
+  cache-key-prefix:
+    required: true
+    description: "Cache key prefix identifying runner OS and target"
+runs:
+  using: "composite"
+  steps:
+    - name: Cache ccache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/ccache
+          ~/.cache/ccache-bin
+        key: ${{ inputs.cache-key-prefix }}-${{ hashFiles('packages/vaex-core/src/**', 'packages/vaex-core/setup.py') }}
+        restore-keys: |
+          ${{ inputs.cache-key-prefix }}-
+
+    - name: Setup ccache binary and environment
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.cache/ccache" "$HOME/.cache/ccache-bin"
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          if [ ! -x "$HOME/.cache/ccache-bin/ccache.exe" ]; then
+            curl -fsSL -o ccache.zip "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip"
+            powershell -NoProfile -Command "Expand-Archive -Force ccache.zip ccache-tmp"
+            mv ccache-tmp/ccache-4.14.4-windows-x86_64/ccache.exe "$HOME/.cache/ccache-bin/ccache.exe"
+            rm -rf ccache.zip ccache-tmp
+          fi
+          echo "$(cygpath -w "$HOME/.cache/ccache-bin")" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$(cygpath -w "$HOME/.cache/ccache")" >> "$GITHUB_ENV"
+        elif [ "${{ runner.os }}" = "macOS" ]; then
+          if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
+            curl -fsSL "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz" \
+              | tar -xz --strip-components=1 -C "$HOME/.cache/ccache-bin" ccache-4.14.4-darwin/ccache
+          fi
+          echo "$HOME/.cache/ccache-bin" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+        else
+          if [ ! -x "$HOME/.cache/ccache-bin/ccache" ]; then
+            ARCH=$(uname -m)
+            curl -fsSL "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-${ARCH}-musl-static.tar.xz" \
+              | tar -xJ --strip-components=1 -C "$HOME/.cache/ccache-bin" "ccache-4.14.4-linux-${ARCH}-musl-static/ccache"
+          fi
+          echo "$HOME/.cache/ccache-bin" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+        fi
+        echo "VAEX_CCACHE=1" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=200M" >> "$GITHUB_ENV"
+        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+        echo "CCACHE_BASEDIR=/" >> "$GITHUB_ENV"
+        echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"
+        echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro,pch_defines,time_macros" >> "$GITHUB_ENV"

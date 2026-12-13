@@ -40,14 +40,20 @@ jobs:
     steps:
     - uses: actions/checkout@v5
       with:
-        submodules: true
+        submodules: false
 
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
 
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        version: "0.13.15"
+        enable-cache: true
+
     - name: Install build dependencies
-      run: pip install -U pip setuptools wheel
+      run: uv pip install --system setuptools wheel
 
     - name: Copy README for vaex package
       if: matrix.package == 'vaex'

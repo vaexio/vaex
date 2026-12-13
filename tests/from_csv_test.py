@@ -1,6 +1,7 @@
 import glob
 import os
 from pathlib import Path
+import shutil
 import sys
 import io
 
@@ -43,47 +44,52 @@ def test_from_csv():
     _assert_csv_content(vaex.concat([df1, df2, df3]))
 
 
-def test_diffent_extension():
-    df = vaex.from_csv(data_path / 'small2.nocsv')
+def test_diffent_extension(tmp_path):
+    nocsv_path = tmp_path / 'small2.nocsv'
+    shutil.copy(data_path / 'small2.nocsv', nocsv_path)
+    df = vaex.from_csv(nocsv_path)
     assert df.x.tolist() == [1, 3]
-    df = vaex.from_csv(data_path / 'small2.nocsv', convert=True)
+    df = vaex.from_csv(nocsv_path, convert=True)
     assert df.x.tolist() == [1, 3]
 
 
-def test_from_csv_converting_in_chunks():
+def test_from_csv_converting_in_chunks(tmp_path):
+    local_csv = str(tmp_path / 'small3.csv')
+    shutil.copy(csv_path, local_csv)
     # can read several chunks with converting, intermediate files are deleted
-    df = vaex.from_csv(csv_path, chunk_size=1, convert=True)
+    df = vaex.from_csv(local_csv, chunk_size=1, convert=True)
     _assert_csv_content(df)
     for filename in ['small3.csv_chunk0.hdf5', 'small3.csv_chunk1.hdf5', 'small3.csv_chunk2.hdf5']:
-        assert not os.path.exists(os.path.join(path, 'data', filename))
-    assert os.path.exists(os.path.join(path, 'data', 'small3.csv.hdf5'))
-    _cleanup_generated_files(df)
+        assert not (tmp_path / filename).exists()
+    assert (tmp_path / 'small3.csv.hdf5').exists()
+    _cleanup_generated_files(tmp_path, df)
 
     # fails to convert if filename cannot be derived
     with pytest.raises(ValueError, match='Cannot convert.*'):
         with io.StringIO() as f:
             vaex.from_csv(f, convert=True)
     # f.name reveals the path
-    with open(csv_path) as f:
+    with open(local_csv) as f:
         vaex.from_csv(f, convert=True)
-    with open(csv_path) as f:
-        converted_path = os.path.join(path, 'data', 'small3.my.csv.hdf5')
+    with open(local_csv) as f:
+        converted_path = str(tmp_path / 'small3.my.csv.hdf5')
         df = vaex.from_csv(f, convert=converted_path)
     _assert_csv_content(df)
     assert os.path.exists(converted_path)
-    _cleanup_generated_files(df)
+    _cleanup_generated_files(tmp_path, df)
 
     # reuses converted HDF5 file
-    vaex.from_csv(csv_path, convert=True)
-    assert os.path.exists(os.path.join(path, 'data', 'small3.csv.hdf5'))
+    vaex.from_csv(local_csv, convert=True)
+    assert (tmp_path / 'small3.csv.hdf5').exists()
     try:
         with pytest.raises(FileNotFoundError):
-            os.rename(csv_path, csv_path + '_')
-            df = vaex.from_csv(csv_path, convert=True)
+            os.rename(local_csv, local_csv + '_')
+            df = vaex.from_csv(local_csv, convert=True)
             _assert_csv_content(df)
-            _cleanup_generated_files(df)
+            _cleanup_generated_files(tmp_path, df)
     finally:
-        os.rename(csv_path + '_', csv_path)
+        if os.path.exists(local_csv + '_'):
+            os.rename(local_csv + '_', local_csv)
 
 
 def _assert_csv_content(csv_df, with_index=False):
@@ -96,10 +102,10 @@ def _assert_csv_content(csv_df, with_index=False):
     assert csv_df.y.tolist() == [6, 9, 10]
 
 
-def _cleanup_generated_files(*dfs):
+def _cleanup_generated_files(directory, *dfs):
     for df in dfs:
         df.close()
-    for hdf5_file in glob.glob(os.path.join(path, 'data', 'small*.hdf5')):
+    for hdf5_file in glob.glob(os.path.join(directory, 'small*.hdf5')):
         os.remove(hdf5_file)
 
 

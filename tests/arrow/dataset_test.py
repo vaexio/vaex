@@ -34,7 +34,7 @@ def test_csv(tmpdir, df_filtered, rebuild_dataframe, lazy):
 
 @pytest.mark.parametrize("l1", list(range(1, 6)))
 @pytest.mark.parametrize("l2", list(range(1, 6)))
-def test_parquet(l1, l2, rebuild_dataset):
+def test_parquet(l1, l2, rebuild_dataset, tmp_path):
     i1 = 0
     i2 = i1 + l1
     i3 = i2 + l2
@@ -44,10 +44,9 @@ def test_parquet(l1, l2, rebuild_dataset):
     g = x // 3
     ds = vaex.dataset.DatasetArrays(x=x, y=y, g=g)
     df = vaex.from_dataset(ds)
-    path1 = HERE.parent / 'data' / 'parquet' / 'test1.parquet'
-    path2 = HERE.parent / 'data' / 'parquet' / 'test2.parquet'
-    path3 = HERE.parent / 'data' / 'parquet' / 'test3.parquet'
-    path1.parent.mkdir(exist_ok=True)
+    path1 = tmp_path / 'test1.parquet'
+    path2 = tmp_path / 'test2.parquet'
+    path3 = tmp_path / 'test3.parquet'
     # df.export(str(path))
     pyarrow.parquet.write_table(df[i1:i2].to_arrow_table(), str(path1), row_group_size=2)
     pyarrow.parquet.write_table(df[i2:i3].to_arrow_table(), str(path2), row_group_size=2)

@@ -31,7 +31,7 @@ class BinnerHash : public Binner {
                 T value = data_ptr[i];
                 flipped[i - offset] = _to_native<>(value);
             }
-            data_ptr = (T *)&flipped[0];
+            data_ptr = (T *)flipped.data();
         }
 
         hashmap->map_many(data_ptr, offset, length, &bins[0]);
@@ -119,7 +119,7 @@ class BinnerHash<std::string, default_index_type, false> : public Binner {
         std::vector<int64_t> bins;
         bins.resize(length);
         auto strings = this->strings[thread];
-        hashmap->map_many(strings, offset, length, &bins[0]);
+        hashmap->map_many(strings, offset, length, bins.data());
         for (uint64_t i = offset; i < offset + length; i++) {
             index_type index = 0;
             index_type bin = bins[i - offset];

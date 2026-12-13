@@ -48,7 +48,7 @@ def test_nested_use_of_executor():
     assert value.get() == 1 + 2
 
 
-def test_passes_two_datasets():
+def test_passes_two_datasets(no_vaex_cache):
     df1 = vaex.from_scalars(x=1, y=2)
     df2 = vaex.from_scalars(x=1, y=3)
     executor = df1.executor
@@ -175,7 +175,7 @@ def test_merge_same_aggregation_tasks():
     assert np.all(result1.get() == result2.get())
 
 
-def test_stop_early():
+def test_stop_early(no_vaex_cache):
     df = vaex.from_arrays(x=np.arange(100))
     counter = CallbackCounter(True)
     # with limit_raise=False, we can stop early

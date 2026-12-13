@@ -25,7 +25,7 @@ def test_memory():
         assert isinstance(vaex.cache.cache, dict)
 
 
-def test_on():
+def test_on(no_vaex_cache):
     with vaex.cache.off():
         assert vaex.cache.cache is None
         with vaex.cache.on():
@@ -349,3 +349,22 @@ def test_value_counts():
         df.x.value_counts()
         assert vaex.cache._cache_miss == 2
         assert vaex.cache._cache_hit == 1
+
+
+@pytest.mark.parametrize("categorical", [False, True])
+def test_cached_group_order(categorical):
+    df = vaex.from_arrays(group=["b", "b", "a"])
+    if categorical:
+        df = df.ordinal_encode("group")
+    with vaex.cache.memory_infinite(clear=True):
+        for ascending, expected in [(True, [1, 2]), (False, [2, 1])]:
+            result = df.groupby("group", agg="count", sort=True, ascending=ascending)
+            assert result["count"].tolist() == expected
+
+
+def test_cached_ordinal_labels():
+    df = vaex.from_arrays(color=["red", "red", "blue"])
+    with vaex.cache.memory_infinite(clear=True):
+        for labels, expected in [(["red", "blue"], [2, 1]), (["blue", "red"], [1, 2])]:
+            encoded = df.ordinal_encode("color", labels, lazy=True)
+            assert encoded.count(binby=encoded.color).tolist() == expected

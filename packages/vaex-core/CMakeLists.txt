@@ -64,6 +64,9 @@ add_library("superagg" MODULE
     "src/agg_nunique.cpp"
     "src/agg_sum.cpp"
     "src/agg_first.cpp"
+    "src/agg_first_2.cpp"
+    "src/agg_first_3.cpp"
+    "src/agg_first_4.cpp"
     "src/agg_list.cpp"
     "src/agg_count.cpp"
     "src/agg.cpp"
@@ -84,10 +87,12 @@ target_include_directories("superagg" PUBLIC
 add_library("superutils" MODULE
     "src/hash_string.cpp"
     "src/hash_primitives_pot.cpp"
+    "src/hash_primitives_pot_1.cpp"
+    "src/hash_primitives_pot_2.cpp"
+    "src/hash_primitives_pot_3.cpp"
+    "src/hash_primitives_pot_4.cpp"
     "src/hash_object.cpp"
-    "src/hash_primitives_prime.cpp"
     "src/superutils.cpp"
-    "src/string_utils.cpp"
     "src/string_utils.cpp"
 )
 target_include_directories("superutils" PUBLIC

@@ -109,9 +109,9 @@ py::buffer_info agg_buffer_info(C* this_) {
     std::vector<ssize_t> strides(this_->grid->dimensions + 1);
     std::vector<ssize_t> shapes(this_->grid->dimensions + 1);
     shapes[0] = this_->grids;
-    std::copy(&this_->grid->shapes[0], &this_->grid->shapes[this_->grid->dimensions], &shapes[1]);
-    std::transform(&this_->grid->strides[0], &this_->grid->strides[this_->grid->dimensions], &strides[1], [&](uint64_t x) { return x * sizeof(grid_type); });
     if (this_->grid->dimensions) {
+        std::copy(this_->grid->shapes.begin(), this_->grid->shapes.end(), shapes.begin() + 1);
+        std::transform(this_->grid->strides.begin(), this_->grid->strides.end(), strides.begin() + 1, [&](uint64_t x) { return x * sizeof(grid_type); });
         strides[0] = strides[1] * shapes[1];
     } else {
         strides[0] = sizeof(grid_type);

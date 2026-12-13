@@ -185,14 +185,15 @@ def convert_categorical_column(col: ColumnObject) -> Tuple[pa.DictionaryArray, A
         indices = pa.array(codes)
 
     labels_buffer, labels_dtype = catinfo["categories"].get_buffers()["data"]
-    if labels_dtype[0]  == _DtypeKind.STRING:
-        labels, _ = convert_string_column(catinfo["categories"])
+    label_buffers = None
+    if labels_dtype[0] == _DtypeKind.STRING:
+        labels, label_buffers = convert_string_column(catinfo["categories"])
     else:
         labels = buffer_to_ndarray(labels_buffer, labels_dtype)
 
     values = pa.DictionaryArray.from_arrays(indices, labels)
 
-    return values, codes_buffer
+    return values, [codes_buffer, labels_buffer, label_buffers]
 
 
 def convert_string_column(col: ColumnObject) -> Tuple[pa.Array, list]:
@@ -227,14 +228,16 @@ def convert_string_column(col: ColumnObject) -> Tuple[pa.Array, list]:
         raise TypeError(f"oops")
     length = obuf.size - 1
 
-    buffers = [None, pa.py_buffer(obuf), pa.py_buffer(dbuf)]
-    arrow_array = pa.Array.from_buffers(arrow_type, length, buffers)
+    arrow_buffers = [None, pa.py_buffer(obuf), pa.py_buffer(dbuf)]
+    arrow_array = pa.Array.from_buffers(arrow_type, length, arrow_buffers)
 
     # Apply the mask
     if col.null_count > 0:
         arrow_array = pa.array(arrow_array.tolist(), mask=mbuf)
 
-    return arrow_array, buffers
+    # Keep the source protocol buffers alive alongside the Arrow buffers because
+    # dbuf/obuf are non-owning ctypes views into dbuffer/obuffer.
+    return arrow_array, [dbuffer, obuffer, mbuffer, *arrow_buffers]
 
 
 # Implementation of interchange protocol

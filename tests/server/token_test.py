@@ -3,8 +3,11 @@ import vaex
 import vaex.server.tornado_server
 import pytest
 
+import os
 import sys
-test_port = 29110 + sys.version_info[0] * 10 + sys.version_info[1]
+_xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
+_worker_offset = int(_xdist_worker[2:]) * 10 if _xdist_worker.startswith("gw") and _xdist_worker[2:].isdigit() else 0
+test_port = 29110 + sys.version_info[0] * 10 + sys.version_info[1] + _worker_offset
 scheme = 'ws'
 
 

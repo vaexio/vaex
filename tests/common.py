@@ -24,7 +24,9 @@ import vaex.server.dummy
 import pytest_asyncio
 
 
-test_port = 3911 + sys.version_info[0] * 10 + sys.version_info[1]
+_xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
+_worker_offset = int(_xdist_worker[2:]) * 10 if _xdist_worker.startswith("gw") and _xdist_worker[2:].isdigit() else 0
+test_port = 3911 + sys.version_info[0] * 10 + sys.version_info[1] + _worker_offset
 scheme = 'ws'
 HERE = Path(__file__).parent
 
@@ -284,13 +286,13 @@ def df_arrow(df_arrow_cache):
 def df_parquet(df_parquet_cache):
     return df_parquet_cache.copy()
 
-@pytest.fixture()
-def df_parquet_cache(scope="session"):
+@pytest.fixture(scope="session")
+def df_parquet_cache(tmp_path_factory):
     df = create_base_ds()
     df.drop('obj', inplace=True)
     df.drop('timedelta', inplace=True)
     df.drop('z')
-    path = HERE / 'data' / 'unittest.parquet'
+    path = tmp_path_factory.mktemp('data') / 'unittest.parquet'
     pyarrow.parquet.write_table(df.to_arrow_table(), str(path), row_group_size=2)
     df = vaex.open(str(path))
     df.select('(x >= 0) & (x < 10)', name=vaex.dataframe.FILTER_SELECTION_NAME)

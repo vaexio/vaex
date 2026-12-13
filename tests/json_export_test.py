@@ -5,8 +5,8 @@ import pyarrow as pa
 import vaex
 
 
-def test_export_json():
-    temp_path = './temp.json'
+def test_export_json(tmp_path):
+    temp_path = str(tmp_path / 'temp.json')
     ds = vaex.from_arrays(**{'A': [1, 2, 3], 'B': ['1', '2', '3']})
     vaex.utils.write_json_or_yaml(temp_path, ds.to_dict(array_type='python'))
 
