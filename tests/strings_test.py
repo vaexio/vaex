@@ -9,6 +9,11 @@ import pytest
 from common import small_buffer
 
 
+def test_unsupported_string_dtype_without_force():
+    with pytest.raises(ValueError, match='unsupported dtype int64'):
+        vaex.column._to_string_sequence(np.array([1], dtype=np.int64), force=False)
+
+
 @pytest.mark.skipif(vaex.utils.osname == 'windows',
                     reason="windows' snprintf seems buggy")
 def test_format():
