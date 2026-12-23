@@ -11,6 +11,26 @@ def test_progress_bar():
     pb.finish()
     assert "elapsed time" in repr(pb)
 
+def test_progress_bar_finish_without_update():
+    # see https://github.com/vaexio/vaex/issues/2388
+    pb = vaex.misc.progressbar.ProgressBar(0, 100)
+    pb.finish()
+    assert "100.00%" in repr(pb)
+    assert "elapsed time" in repr(pb)
+
+def test_progress_bar_first_update_nonzero():
+    pb = vaex.misc.progressbar.ProgressBar(0, 100)
+    pb.update(50)
+    assert "50.00%" in repr(pb)
+    assert "estimated time" in repr(pb)
+
+@pytest.mark.parametrize("progress", ['vaex', 'widget'])
+def test_progress_tree_without_update(progress):
+    with vaex.progress.tree(progress, title='test') as progressbar:
+        pass
+    assert progressbar.finished
+    assert "elapsed time" in repr(progressbar.bar)
+
 def test_progress_bar_widget():
     pb = vaex.misc.progressbar.ProgressBarWidget(0, 100)
     pb.update(0)
