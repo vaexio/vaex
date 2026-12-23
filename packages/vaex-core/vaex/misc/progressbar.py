@@ -16,6 +16,13 @@ class ProgressBarBase(object):
         self.fraction = 0
         self.prevfraction = 0
         self.status = None
+        self._reset_timers()
+
+    def _reset_timers(self):
+        self.prevtime = time.time()
+        self.starttime = self.prevtime
+        self.utime0, self.stime0 = os.times()[:2]
+        self.walltime0 = time.time()
 
     def set_passes(self, passes):
         pass
@@ -38,10 +45,7 @@ class ProgressBarBase(object):
     def info(self):
         value = self.value
         if value == 0:
-            self.prevtime = time.time()
-            self.starttime = self.prevtime
-            self.utime0, self.stime0 = os.times()[:2]
-            self.walltime0 = time.time()
+            self._reset_timers()
         currenttime = time.time()
         percentage = self.fraction * 100
         self.utime, self.stime = os.times()[:2]
