@@ -1623,6 +1623,12 @@ class FunctionToScalar(FunctionSerializablePickle):
         return result
 
 
+def _format_call(name, args, kwargs):
+    """Returns the expression string for calling the function `name`, keyword arguments that are not an expression are added as literals"""
+    keyword_arguments = ['{}={}'.format(key, value if isinstance(value, Expression) else repr(value)) for key, value in kwargs.items()]
+    return "{}({})".format(name, ", ".join([str(k) for k in args] + keyword_arguments))
+
+
 class Function(object):
 
     def __init__(self, dataset, name, f):
@@ -1634,9 +1640,7 @@ class Function(object):
         self.f = f
 
     def __call__(self, *args, **kwargs):
-        arg_string = ", ".join([str(k) for k in args] + ['{}={:r}'.format(name, value) for name, value in kwargs.items()])
-        expression = "{}({})".format(self.name, arg_string)
-        return Expression(self.dataset, expression)
+        return Expression(self.dataset, _format_call(self.name, args, kwargs))
 
 class FunctionBuiltin(object):
 
@@ -1647,6 +1651,4 @@ class FunctionBuiltin(object):
 
     def __call__(self, *args, **kwargs):
         kwargs = dict(kwargs, **self.kwargs)
-        arg_string = ", ".join([str(k) for k in args] + ['{}={:r}'.format(name, value) for name, value in kwargs.items()])
-        expression = "{}({})".format(self.name, arg_string)
-        return Expression(self.dataset, expression)
+        return Expression(self.dataset, _format_call(self.name, args, kwargs))
