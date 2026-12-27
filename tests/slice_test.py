@@ -89,6 +89,18 @@ def test_getitem():
     assert df.x[1:-1,-1].tolist() == [8,]
 
 
+@pytest.mark.parametrize("item", [slice(None, 5), slice(3, None), slice(-1, None)])
+def test_slice_zero_rows(item):
+    df = vaex.from_arrays(x=[])
+    result = df[item]
+    assert result is not df
+    assert len(result) == 0
+    assert result.get_column_names() == ['x']
+    assert result.x.tolist() == []
+    assert result.get_active_range() == (0, 0)
+    assert result.get_active_fraction() == 1
+
+
 def test_slice_empty_df():
     x = np.array([1, 2, 3, 4, 5])
     df = vaex.from_arrays(x=x)

@@ -5439,6 +5439,9 @@ class DataFrame(object):
             df = self.copy(column_names=item)
             return df
         elif isinstance(item, slice):
+            # After trimming to zero rows, set_active_range cannot compute a fraction.
+            if self.length_unfiltered() == 0:
+                return self.trim()
             start, stop, step = item.start, item.stop, item.step
             start = start or 0
             stop = stop or len(self)
