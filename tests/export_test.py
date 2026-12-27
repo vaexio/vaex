@@ -90,6 +90,60 @@ def test_export_basic(ds_local, tmpdir):
         df = vaex.open(path)
 
 
+def test_export_hdf5_empty(tmpdir):
+    df = vaex.from_arrays(
+        x=np.ma.array(np.empty((0, 3), dtype="int32"), mask=False),
+        name=pa.array([], type=pa.string()),
+        time=np.array([], dtype="datetime64[ms]"),
+    )
+    path = tmpdir / "empty.hdf5"
+    progress = []
+    df.export(path, progress=progress.append)
+
+    result = vaex.open(path)
+    assert progress[-1] == 1
+    assert result.shape == (0, 3)
+    assert result.get_column_names() == df.get_column_names()
+    assert result.schema() == df.schema()
+    assert result.x.shape == (0, 3)
+    assert result.is_masked("x")
+    assert result["name"].tolist() == []
+
+
+def test_export_hdf5_empty_filter(tmpdir):
+    x = np.ma.array([1, 2], mask=[False, True])
+    label = pa.array(["a", "b"]).dictionary_encode()
+    df = vaex.from_arrays(x=x, label=label)._future()
+    df["twice"] = df.x * 2
+    path = tmpdir / "filtered.hdf5"
+    df[df.x < 0].export_hdf5(path)
+
+    result = vaex.open(path)
+    assert result.shape == (0, 3)
+    assert result.schema_arrow() == df.schema_arrow()
+    assert result.is_masked("twice")
+    assert result.category_labels("label") == ["a", "b"]
+
+
+def test_export_hdf5_empty_filter_excludes_invalid_cast(tmpdir):
+    df = vaex.concat([vaex.from_arrays(raw=["bad"]), vaex.from_arrays(raw=["2"])])
+    df["number"] = df.raw.astype("int64")
+    path = tmpdir / "filtered.hdf5"
+    df[df.raw == "missing"].export_hdf5(path, progress=True)
+
+    result = vaex.open(path)
+    assert result.shape == (0, 2)
+    assert result.number.dtype == "int64"
+
+
+def test_export_hdf5_without_columns(tmpdir):
+    path = tmpdir / "original.hdf5"
+    vaex.from_arrays(x=[1]).export_hdf5(path)
+    with pytest.raises(ValueError, match="without columns"):
+        vaex.from_pandas(pd.DataFrame()).export_hdf5(path)
+    assert vaex.open(path).x.tolist() == [1]
+
+
 def test_export_hdf5_2d(tmpdir):
     x = np.arange((2*3*4)).reshape((2, 3, 4))
     df = vaex.from_arrays(x=x)

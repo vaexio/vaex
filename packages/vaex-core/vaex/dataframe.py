@@ -6967,6 +6967,10 @@ class DataFrameLocal(DataFrame):
         :return:
         """
         from vaex.hdf5.writer import Writer
+
+        if not self.get_column_names():
+            raise ValueError("Cannot export a table without columns to HDF5")
+
         with vaex.utils.progressbars(progress, title="export(hdf5)") as progressbar:
             progressbar_layout = progressbar.add("layout file structure")
             progressbar_write = progressbar.add("write data")

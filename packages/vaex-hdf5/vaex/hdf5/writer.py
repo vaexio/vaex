@@ -48,8 +48,12 @@ class Writer:
     def layout(self, df, progress=None):
         assert not self._layout_called, "Layout called twice"
         N = len(df)
-        if N == 0:
-            raise ValueError("Cannot layout empty table")
+        if N == 0 and df.filtered and df.virtual_columns:
+            # Infer virtual columns on empty arrays to avoid evaluating excluded values.
+            # Bound lazy reads first because some column proxies treat [:0] as unbounded.
+            df = df.drop_filter()
+            columns = {name: col[:1][:0] for name, col in df.dataset.items()}
+            df.dataset = vaex.dataset.DatasetArrays(columns, hashed=False)
         column_names = df.get_column_names()
 
         logger.debug("layout columns(hdf5): %r" % column_names)
@@ -60,15 +64,32 @@ class Writer:
 
         self.column_writers = {}
         dtypes = df.schema()
-        str_byte_length = {name:df[name].str.byte_length().sum(delay=True, progress=progressbar_strings) for name, dtype in dtypes.items() if dtype.is_string}
-        # arrow types can contain nulls even when they don't have a mask
-        arrow_null_count = {name: df.count(df[name], delay=True, progress=progressbar_count) for name, dtype in dtypes.items() if dtype.is_arrow or dtype.is_string}
-        df.execute()
+        if N == 0:
+            str_byte_length = dict.fromkeys(dtypes, 0)
+            has_null = dict.fromkeys(dtypes, False)
+        else:
+            str_byte_length = {
+                name: df[name]
+                .str.byte_length()
+                .sum(delay=True, progress=progressbar_strings)
+                for name, dtype in dtypes.items()
+                if dtype.is_string
+            }
+            # Arrow types can contain nulls even when they don't have a mask.
+            arrow_null_count = {
+                name: df.count(df[name], delay=True, progress=progressbar_count)
+                for name, dtype in dtypes.items()
+                if dtype.is_arrow or dtype.is_string
+            }
+            df.execute()
+            str_byte_length = {k: v.get() for k, v in str_byte_length.items()}
+            has_null = {
+                name: name in arrow_null_count and arrow_null_count[name].get() != N
+                for name in dtypes
+            }
         progressbar_count(1)
         progressbar_strings(1)
 
-        str_byte_length = {k: v.get() for k, v in str_byte_length.items()}
-        has_null = {name: name in arrow_null_count and arrow_null_count[name].get() != N for name, dtype in dtypes.items()}
         has_mask = {name: df.is_masked(name) for name, dtype in dtypes.items() if not dtype.is_string}
 
         for i, name in enumerate(list(column_names)):
@@ -94,8 +115,6 @@ class Writer:
         chunk_size = ((chunk_size + 7) // 8) * 8  # round up to multiple of 8
         assert self._layout_called, "call .layout() first"
         N = len(df)
-        if N == 0:
-            raise ValueError("Cannot export empty table")
 
         column_names = list(self.column_writers)
         # now that the file has the final size, we can mmap it
@@ -117,6 +136,9 @@ class Writer:
         # actual writing part
         progressbar = vaex.utils.progressbars(progress, title="write data")
         with progressbar:
+            # Empty selections still need the dictionary labels written by write_extra().
+            if N == 0:
+                return
             progressbar_columns = {k: progressbar.add(f"write: {k}") for k in column_names}
             if export_threads:
                 pool = concurrent.futures.ThreadPoolExecutor(export_threads)
@@ -207,16 +229,20 @@ class ColumnWriterPrimitive:
             self.array.attrs["dlength"] = char_length
         else:
             self.array = self.h5group.require_dataset('data', shape=shape, dtype=dtype.numpy.newbyteorder(byteorder), track_times=False)
-        self.array[0] = self.array[0]  # make sure the array really exists
+        # Touch non-empty datasets so HDF5 allocates their storage before mapping.
+        if self.count:
+            self.array[0] = self.array[0]
 
         self.null_bitmap_array = None
         if self.has_null:
             null_shape = ((self.count + 7) // 8,)  # TODO: arrow requires padding right?
             self.null_bitmap_array = self.h5group.require_dataset("null_bitmap", shape=null_shape, dtype="u1", track_times=False)
-            self.null_bitmap_array[0] = self.null_bitmap_array[0]  # make sure the array really exists
+            if self.count:
+                self.null_bitmap_array[0] = self.null_bitmap_array[0]
         if self.has_mask:
             self.mask = self.h5group.require_dataset('mask', shape=shape, dtype=bool, track_times=False)
-            self.mask[0] = self.mask[0]  # make sure the array really exists
+            if self.count:
+                self.mask[0] = self.mask[0]
         else:
             self.mask = None
 
