@@ -141,7 +141,8 @@ jobs:
         CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
         CIBW_ENVIRONMENT_PASS_LINUX: VAEX_FAST_BUILD
         CIBW_ENVIRONMENT_LINUX: 'CFLAGS="-Wl,-strip-all" CXXFLAGS="-Wl,-strip-all" PATH="/ccache-bin:$HOME/.cargo/bin:$PATH" VAEX_CCACHE="1" CCACHE_DIR="/ccache" CCACHE_MAXSIZE="200M" CCACHE_COMPILERCHECK="content" CCACHE_BASEDIR="/" CCACHE_NOHASHDIR="1" CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,file_macro"'
-        CIBW_ENVIRONMENT_MACOS: 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_NUMPY_INCLUDE="/tmp/vaex-numpy-include"'
+        # Homebrew's x86_64 pcre bottle on macos-15-intel has a 10.15 minimum target, so set MACOSX_DEPLOYMENT_TARGET=10.15 on x86_64 for delocate-wheel (cp311-cp313 default to 10.13)
+        CIBW_ENVIRONMENT_MACOS: ${{ endswith(matrix.only, 'macosx_x86_64') && 'MACOSX_DEPLOYMENT_TARGET="10.15" CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_NUMPY_INCLUDE="/tmp/vaex-numpy-include"' || 'CFLAGS="-I/usr/local/include -L/usr/local/lib" CXXFLAGS="-I/usr/local/include -L/usr/local/lib" LDFLAGS="-L/usr/local/lib" VAEX_NUMPY_INCLUDE="/tmp/vaex-numpy-include"' }}
         CIBW_ENVIRONMENT_WINDOWS: 'VAEX_NUMPY_INCLUDE="C:/vaex-numpy-include"'
 
     - name: Save PCRE cache (macOS-only)
