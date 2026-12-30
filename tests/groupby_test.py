@@ -287,6 +287,36 @@ def test_groupby_datetime():
     assert dfg.y.tolist() == [y[k*7:(k+1)*7].sum() for k in range(5)]
 
 
+def test_time_group_iteration():
+    t = np.array(['2015-01-02T15:00', '2015-03-15T12:00', '2015-01-31T23:59',
+                  '2015-04-01T00:00'], dtype='datetime64[ns]')
+    df = vaex.from_arrays(t=t, row=np.arange(len(t)))
+    grouped = df.groupby(vaex.BinnerTime.per_month(df.t))
+    expected = {(datetime.date(2015, 1, 1),): [0, 2],
+                (datetime.date(2015, 3, 1),): [1],
+                (datetime.date(2015, 4, 1),): [3]}
+    assert {key: frame.row.tolist() for key, frame in grouped} == expected
+    for key, rows in expected.items():
+        assert grouped.get_group(key).row.tolist() == rows
+    assert grouped.get_group(np.datetime64('2015-02')).row.tolist() == []
+
+
+def test_time_group_lookup_every():
+    t = np.array(['2015-01-05', '2015-03-31', '2015-04-01', '2015-06-29'], dtype='datetime64[D]')
+    df = vaex.from_arrays(t=t, row=np.arange(len(t)))
+    grouped = df.groupby(vaex.BinnerTime.per_quarter(df.t))
+    assert grouped.get_group(np.datetime64('2015-01')).row.tolist() == [0, 1]
+    assert grouped.get_group(np.datetime64('2015-03-15')).row.tolist() == [0, 1]
+    assert grouped.get_group(datetime.date(2015, 4, 1)).row.tolist() == [2, 3]
+
+
+def test_time_group_lookup_with_other_key():
+    t = np.array(['2015-01-05', '2015-01-15', '2015-01-30', '2015-03-01'], dtype='datetime64[D]')
+    df = vaex.from_arrays(t=t, kind=np.array(['a', 'b', 'a', 'a']), row=np.arange(len(t)))
+    grouped = df.groupby(['kind', vaex.BinnerTime.per_month(df.t)], assume_sparse=False)
+    assert grouped.get_group(('a', datetime.date(2015, 1, 1))).row.tolist() == [0, 2]
+
+
 def test_groupby_datetime_quarter():
     t = np.arange('2015-01-01', '2016-01-02', dtype=np.datetime64)
     y = np.arange(len(t))
