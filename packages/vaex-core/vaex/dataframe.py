@@ -5003,7 +5003,9 @@ class DataFrame(object):
             if name not in df.virtual_columns:
                 raise KeyError('Virtual column not found: %r' % name)
             column = ColumnConcatenatedLazy([self[name]])
-            del df[name]
+            # Replace it under the same name. Renaming dependencies to a
+            # hidden copy would leave them pointing at the old expression.
+            df.drop(name, inplace=True, check=False)
             df.add_column(name, column)
         return df
 
@@ -6324,8 +6326,17 @@ class DataFrameLocal(DataFrame):
                             dfs[dfs.index(df)] = df._lazy_materialize(name)
 
         first, *tail = dfs
-        # concatenate all datasets
-        dataset = first.dataset.concat(*[df.dataset for df in tail], resolver=resolver)
+        datasets = [df.dataset for df in dfs]
+        if resolver == 'strict':
+            # Overwriting a column can leave a private backing column (e.g. __x)
+            # in only some frames. Lazy columns above retain their source frames.
+            # Keep shared hidden columns for virtual expressions evaluated below.
+            common_names = set(datasets[0]).intersection(*datasets[1:])
+            for i, ds in enumerate(datasets):
+                private = [name for name in ds if name.startswith('__') and name not in common_names]
+                if private:
+                    datasets[i] = ds.dropped(*private)
+        dataset = datasets[0].concat(*datasets[1:], resolver=resolver)
         df_concat = vaex.dataframe.DataFrameLocal(dataset)
 
         for name in list(first.virtual_columns.keys()):
