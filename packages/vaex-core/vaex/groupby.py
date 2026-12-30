@@ -116,6 +116,11 @@ class BinnerTime(BinnerBase):
         self.binby_expression = str(df['%s - %s' % (self.expression.astype(self.resolution_type), self.begin_name)].astype('int') // self.every)
         self.binner = df._binner_ordinal(self.binby_expression, self.N)
 
+    def _group_index(self, value):
+        # Iteration can supply Python dates rather than NumPy datetime scalars.
+        offset = np.datetime64(value, self.resolution) - self.bin_values[0]
+        return int(offset.astype('int64')) // self.every
+
     @classmethod
     def per_day(cls, expression, df=None):
         return cls(expression, 'D', df)
@@ -782,6 +787,7 @@ class GroupByBase(object):
           2         1  False       Allison, Mrs. Hudson J C (Bessie Waldo Daniels)  female     25        1        2    113781  151.55   C22 C26  S           --         nan  Montreal, PQ / Chesterville, ON
 
         :param group: A value or a list of values of the expressions used to create the groupby object.
+            For a time binner, a date or timestamp selects the whole bin containing it.
             If `assume_sparse=True` when greating the groupby object, this param takes an int corresponding to the particular groupby combination.
         :rtype: DataFrame
         '''
@@ -789,9 +795,13 @@ class GroupByBase(object):
             assert isinstance(group, int)
             filter_expression = self.df[str(self.by[0].binby_expression)] == group
         else:
-            group = _ensure_list(group)
-            values = group
-            filter_expressions = [self.df[expression] == value for expression, value in zip(self.groupby_expression, values)]
+            filter_expressions = []
+            for by, value in zip(self.by, _ensure_list(group)):
+                if isinstance(by, BinnerTime):
+                    # Match the same ordinal as the aggregation, not just the instant the bin starts.
+                    filter_expressions.append(self.df[by.binby_expression] == by._group_index(value))
+                else:
+                    filter_expressions.append(self.df[str(by.expression)] == value)
             filter_expression = filter_expressions[0]
             for expression in filter_expressions[1:]:
                 filter_expression = filter_expression & expression
