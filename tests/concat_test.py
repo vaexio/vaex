@@ -284,6 +284,43 @@ def test_concat_strict(df_factory):
     assert df.x.tolist() == [1, 2, 3, None, 4]
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+def test_concat_strict_overwritten_column(reverse):
+    left = vaex.from_arrays(x=[1, 2], y=[5, 6])
+    right = vaex.from_arrays(x=[3, 4], y=[7, 8])
+    right['x'] = right.x + 10
+    for df in (left, right):
+        df['y'] = df.y * 2
+
+    frames = [right, left] if reverse else [left, right]
+    result = vaex.concat(frames, resolver='strict')
+    assert result.x.tolist() == ([13, 14, 1, 2] if reverse else [1, 2, 13, 14])
+    assert result.y.tolist() == ([14, 16, 10, 12] if reverse else [10, 12, 14, 16])
+    assert right.x.tolist() == [13, 14]
+
+
+@pytest.mark.parametrize('resolver', ['strict', 'flexible'])
+def test_concat_overwritten_dependency(resolver):
+    left = vaex.from_arrays(x=[1])
+    right = vaex.from_arrays(x=[2])
+    left['x'] = left.x + 1
+    right['x'] = right.x + 2
+    for df in (left, right):
+        df['z'] = df.x * 2
+
+    result = left.concat(right, resolver=resolver)
+    assert result.x.tolist() == [2, 4]
+    assert result.z.tolist() == [4, 8]
+
+
+def test_concat_strict_visible_mismatch():
+    left = vaex.from_arrays(x=[1, 2])
+    right = vaex.from_arrays(x=[3, 4], extra=[5, 6])
+    right['x'] = right.x + 10
+    with pytest.raises(NameError, match='extra'):
+        vaex.concat([left, right], resolver='strict')
+
+
 def test_concat_timestamp():
     df1 = pa.Table.from_arrays([pa.array(['2020-01-31', '2020-01-31']).cast('timestamp[us]')], names=['ts'])
     df2 = pa.Table.from_arrays([pa.array(['2020-12-31', '2020-12-31']).cast('timestamp[ns]')], names=['ts'])
