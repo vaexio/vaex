@@ -450,6 +450,10 @@ class DatasetCsv(DatasetFile):
             if codec:
                 f = pa.CompressedInputStream(f, codec.name)
             self._arrow_table = pyarrow.csv.read_csv(f, read_options=self.read_options, parse_options=self.parse_options, convert_options=self.convert_options)
+        # Arrow encodes each CSV block independently. Vaex uses one set of
+        # category labels per column, so remap the indices before grouping.
+        if any(pa.types.is_dictionary(field.type) for field in self._arrow_table.schema):
+            self._arrow_table = self._arrow_table.unify_dictionaries()
         self._columns = dict(zip(self._arrow_table.schema.names, self._arrow_table.columns))
         self._set_row_count()
         self._ids = frozendict({name: vaex.cache.fingerprint(self._fingerprint, name) for name in self._columns})

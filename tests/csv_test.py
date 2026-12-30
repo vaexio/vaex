@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 import pytest
 
@@ -8,6 +9,27 @@ from vaex.csv import _row_count
 import vaex.csv
 
 HERE = Path(__file__).parent
+
+
+@pytest.mark.parametrize("values", [
+    ["aa", "bb", "bb", "cc", "aa", "dd"],
+    ["aa", "bb", "bb", "aa", "bb", "aa"],
+])
+def test_csv_dictionary_across_blocks(tmp_path, values):
+    path = tmp_path / 'categories.csv'
+    path.write_bytes(('x\n' + '\n'.join(values) + '\n').encode())
+    df = vaex.from_csv_arrow(
+        str(path),
+        read_options=pyarrow.csv.ReadOptions(block_size=8, use_threads=False),
+        convert_options=pyarrow.csv.ConvertOptions(auto_dict_encode=True),
+    )._future()
+
+    assert df.columns['x'].num_chunks > 1
+    labels = df.category_labels('x')
+    assert df.category_count('x') == len(set(values))
+    assert [labels[i] for i in df.x.index_values().tolist()] == values
+    groups = df.groupby('x', agg='count')
+    assert dict(zip(groups.x.tolist(), groups['count'].tolist())) == Counter(values)
 
 
 def test_row_count_basics():
