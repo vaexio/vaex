@@ -1525,7 +1525,18 @@ class DataFrame(object):
         def finish(*minmax_list):
             value = vaex.utils.unlistify(waslist, np.array(minmax_list))
             value = vaex.array_types.to_numpy(value)
-            value = value.astype(data_type0.numpy)
+            dtype = data_type0.numpy
+            if dtype.kind not in "biumM":
+                return value.astype(dtype)
+            # empty bins still hold (inf, -inf), which these types cannot represent
+            empty = value[..., 0] > value[..., 1]
+            value[empty] = 0
+            value = value.astype(dtype)
+            if dtype.kind == "b":
+                value[empty] = True, False
+            else:
+                info = np.iinfo(dtype if dtype.kind in "iu" else np.int64)
+                value[empty] = np.array([info.max, info.min], dtype=info.dtype).astype(dtype)
             return value
         expression = _ensure_strings_from_expressions(expression)
         binby = _ensure_strings_from_expressions(binby)

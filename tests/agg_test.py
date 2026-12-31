@@ -246,6 +246,34 @@ def test_minmax_all_dfs(df):
     assert df.max(df.x) == vmax
 
 
+@pytest.mark.filterwarnings("error:invalid value encountered in cast")
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", ">i4"])
+def test_minmax_empty_integer(dtype):
+    x = np.array([1, 2], dtype=dtype)
+    df = vaex.from_arrays(x=x, b=np.array([0, 0]))
+    info = np.iinfo(x.dtype)
+    empty = [info.max, info.min]
+
+    result = df.minmax("x", binby="b", limits=[0, 2], shape=2)
+    assert result.dtype == x.dtype
+    assert result.tolist() == [[1, 2], empty]
+    assert df.minmax(["x", "x"], binby="b", limits=[0, 2], shape=2).tolist() == [[[1, 2], empty]] * 2
+    assert vaex.from_arrays(x=x[:0]).minmax("x").tolist() == empty
+
+
+@pytest.mark.filterwarnings("error:invalid value encountered in cast")
+def test_minmax_empty_bool_and_timedelta():
+    df = vaex.from_arrays(x=np.array([False, True]), t=np.array([1, 2], dtype="timedelta64[s]"), b=np.array([0, 0]))
+
+    result = df.minmax("x", binby="b", limits=[0, 2], shape=2)
+    assert result.tolist() == [[False, True], [True, False]]
+
+    result = df.minmax("t", binby="b", limits=[0, 2], shape=2)
+    info = np.iinfo(np.int64)
+    assert result.dtype == df.t.dtype.numpy
+    assert result.astype(np.int64).tolist() == [[1, 2], [info.max, info.min]]
+
+
 def test_minmax_mixed_types():
     x = np.array([1, 0], dtype=int)
     y = np.array([0.5, 1.5], dtype=float)
