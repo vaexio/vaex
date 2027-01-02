@@ -1,5 +1,5 @@
 [![Supported Python Versions](https://img.shields.io/pypi/pyversions/vaex-core)](https://pypi.org/project/vaex-core/)
-[![Documentation](https://readthedocs.org/projects/vaex/badge/?version=latest)](https://docs.vaex.io)
+[![Documentation](https://readthedocs.org/projects/vaex/badge/?version=latest)](https://vaex.io/docs/)
 [![Slack](https://img.shields.io/badge/slack-chat-green.svg)](https://join.slack.com/t/vaexio/shared_invite/zt-shhxzf5i-Cf5n2LtkoYgUjOjbB3bGQQ)
 
 # What is Vaex?
@@ -23,7 +23,7 @@ Or conda:
 $ conda install -c conda-forge vaex
 ```
 
-[For more details, see the documentation](https://docs.vaex.io/en/latest/installing.html)
+[For more details, see the documentation](https://vaex.io/docs/installing.html)
 
 # Key features
 ## Instant opening of Huge data files (memory mapping)
@@ -34,7 +34,7 @@ $ conda install -c conda-forge vaex
 
 ![opening1b](https://user-images.githubusercontent.com/1765949/82820352-49e73080-9ea2-11ea-9153-d73aa399d329.png)
 
-[Read the documentation on how to efficiently convert your data](https://docs.vaex.io/en/latest/example_io.html) from CSV files, Pandas DataFrames, or other sources.
+[Read the documentation on how to efficiently convert your data](https://vaex.io/docs/example_io.html) from CSV files, Pandas DataFrames, or other sources.
 
 
 Lazy streaming from S3 supported in combination with memory mapping.
@@ -94,7 +94,7 @@ Join the discussion in our [Slack](https://join.slack.com/t/vaexio/shared_invite
 ](https://towardsdatascience.com/vaex-a-dataframe-with-super-strings-789b92e8d861)
    * [Vaex: Out of Core Dataframes for Python and Fast Visualization - 1 billion row datasets on your laptop](https://towardsdatascience.com/vaex-out-of-core-dataframes-for-python-and-fast-visualization-12c102db044a)
 
- * [Follow our tutorials](https://docs.vaex.io/en/latest/tutorials.html)
+ * [Follow our tutorials](https://vaex.io/docs/tutorials.html)
  * Watch our more recent talks:
    * [PyData London 2019](https://www.youtube.com/watch?v=2Tt0i823-ec)
    * [SciPy 2019](https://www.youtube.com/watch?v=ELtjRdPT8is)
